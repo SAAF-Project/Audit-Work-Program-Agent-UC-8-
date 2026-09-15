@@ -15,7 +15,7 @@ For each control in the RCM the agent generates:
 | Context | Control objective, frequency, owner |
 | Design | Test of Design step with methodology, evidence, hours, auditor |
 | Execution | Test(s) of Effectiveness with population, sampling, CAAT suggestions |
-| QA | Six sufficiency flags (INQUIRY_ONLY, EVIDENCE_MISSING, SAMPLE_TOO_SMALL, POPULATION_NOT_RECONCILED, PERIOD_INCOMPLETE, INDEPENDENCE_GAP) |
+| QA | Six sufficiency flags (INQUIRY_ONLY, EVIDENCE_MISSING, SAMPLE_TOO_SMALL, POPULATION_NOT_RECONCILED, PERIOD_INCOMPLETE, INDEPENDENCE_GAP — the last one fires either when the control owner is also the sole evidence provider, or when the assigned auditor's name matches the control owner) |
 | Planning | Auditor assignments distributed by available hours + resource overrun alerts |
 
 All controls are submitted to the API in a single batch call (50% token discount).
@@ -129,21 +129,34 @@ The agent expects UC7 hierarchical format (`risks[].stage2.controls[]`) as produ
 ## Project structure
 
 ```
-AWPA - UC8/
+Audit-Work-Program-Agent-UC-8-/
 ├── .env.example                   ← copy to .env and fill in your key
 ├── .claudeignore                  ← prevents Claude from reading .env
 ├── .gitignore
 ├── requirements.txt               ← anthropic, python-dotenv, openpyxl
 ├── README.md
 ├── CLAUDE.md                      ← guidance for Claude Code
+├── AUDIT-CRITERIA.md              ← A2 audit-criteria doc: control objectives, acceptance
+│                                     criteria, coverage gaps, validation status
 ├── work_program_generator.py      ← main agent script
 ├── work-program-agent.md          ← system prompt documentation
+├── PLAN inge-garretsen-audit-work-program-agent.md  ← original hackathon plan
 ├── Input/
 │   ├── rcm_output.json            ← live RCM output from UC7 (primary input)
 │   ├── resource_directory.json   ← auditor pool with skills and available hours
 │   └── rcm-schema.json            ← UC7 RCM JSON schema reference
-└── outputs/                       ← generated files (gitignored)
+└── outputs/                       ← default --output target (gitignored — see .gitignore)
 ```
+
+Three example runs are also committed for reference/comparison —
+`outputs Haiku/`, `outputs Sonnet/`, `outputs Opus/` — one full run per
+model against the same `Input/` files. These are **not** covered by
+`.gitignore` (it only ignores the literal `outputs/*.json|*.md|*.xlsx`
+default path) — whether that's intentional or should be tidied up/gitignored
+is worth a maintainer decision, not assumed here. The script itself
+defaults to `claude-opus-4-7` (`MODEL` constant in
+`work_program_generator.py`) regardless of which of these folders you're
+comparing against.
 
 ---
 
