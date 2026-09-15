@@ -268,7 +268,9 @@ SUFFICIENCY_FLAGS = {
         "Evidence period does not cover the full audit scope period"
     ),
     "INDEPENDENCE_GAP": (
-        "Control owner is also the primary evidence provider with no independent corroboration"
+        "Control owner is also the primary evidence provider with no independent "
+        "corroboration, or the auditor assigned to test the control is also its "
+        "control owner"
     ),
 }
 
@@ -378,6 +380,48 @@ def distribute_assignments(work_program: list[dict], auditors: list[dict]) -> No
             chosen = max(remaining, key=lambda n: remaining[n])
             step["assigned_to"] = chosen
             remaining[chosen] -= float(step.get("estimated_hours") or 0)
+
+
+# ---------------------------------------------------------------------------
+# Assignment independence check (GIAS 13.6 / IIA independence)
+# ---------------------------------------------------------------------------
+
+def check_assignment_independence(work_program: list[dict]) -> None:
+    """
+    Flag INDEPENDENCE_GAP when the auditor assigned to test a control is also
+    that control's control_owner. Runs after distribute_assignments() — unlike
+    the evidence-provider check inside sufficiency_check(), this one needs
+    assigned_to, which isn't known until assignment has happened. Mutates
+    sufficiency_flags in-place; never removes a flag sufficiency_check()
+    already raised.
+
+    Limitation: this only catches the case where control_owner in the RCM is
+    literally the same name as an assigned auditor (some RCMs do name a
+    specific person as owner). It cannot catch a role-to-person link like
+    "Finance Manager" = Jan Bakker, because the resource directory schema
+    (name, skills, available_hours) carries no role/title field to match
+    control_owner against. Closing that gap needs a richer resource
+    directory, not a bigger check.
+    """
+    for entry in work_program:
+        if "error" in entry:
+            continue
+        owner = (entry.get("control_owner") or "").strip().lower()
+        if not owner:
+            continue
+
+        assigned_names = set()
+        tod = entry.get("test_of_design") or {}
+        if tod.get("assigned_to"):
+            assigned_names.add(tod["assigned_to"].strip().lower())
+        for step in entry.get("tests_of_effectiveness", []):
+            if step.get("assigned_to"):
+                assigned_names.add(step["assigned_to"].strip().lower())
+
+        if owner in assigned_names:
+            flags = entry.setdefault("sufficiency_flags", [])
+            if "INDEPENDENCE_GAP" not in flags:
+                flags.append("INDEPENDENCE_GAP")
 
 
 # ---------------------------------------------------------------------------
@@ -691,6 +735,7 @@ def generate_work_program(rcm_data: dict, auditors: list[dict]) -> dict:
             work_program.append({"control_id": ctrl_id, "error": str(exc)})
 
     distribute_assignments(work_program, auditors)
+    check_assignment_independence(work_program)
     resource_alert = check_resource_totals(work_program, auditors)
     return {"work_program": work_program, "resource_alert": resource_alert, "run_log": run_log}
 
