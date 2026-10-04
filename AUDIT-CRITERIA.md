@@ -9,7 +9,7 @@
 | Status | Draft — synthesized from the SAAF-Project plan/spec (see Sources below); not yet reviewed by someone with GIAS 13.5/13.6 expertise, per the plan's own open ask (§10) |
 
 **Sources used to draft this document:** 
-`SAAF-Project/AWPA - UC8/PLAN inge-garretsen-audit-work-program-agent.md` (problem statement, scope, system prompt, sufficiency-flag definitions), `SAAF-Project/AWPA - UC8/README.md` and `CLAUDE.md` (architecture, I/O formats), and this repo's own `outputs Opus/work_program.json` (one live run, cited as evidence in §6).
+`SAAF-Project/AWPA - UC8/PLAN inge-garretsen-audit-work-program-agent.md` (problem statement, scope, system prompt, sufficiency-flag definitions), `SAAF-Project/AWPA - UC8/README.md` and `CLAUDE.md` (architecture, I/O formats), and one live Opus run's `work_program.json` (cited as evidence in §6; the file was removed from the working tree on 2026-10-04 and is only in git history).
 
 ## 1. What the agent does
 
@@ -85,7 +85,7 @@ Honest gaps, mostly carried directly from the plan's own "Out of scope" section 
 
 | Acceptance criterion | Verified? | Evidence |
 |---|---|---|
-| CO-1 — resource overrun correctly flagged with `delta` | ☑ | `outputs Opus/work_program.json` → `resource_alert.resource_summary`: e.g. Jan Bakker 130h assigned / 40h available → `OVERRUN`, delta 90 |
+| CO-1 — resource overrun correctly flagged with `delta` | ☑ | Opus run `work_program.json` (git history) → `resource_alert.resource_summary`: e.g. Jan Bakker 130h assigned / 40h available → `OVERRUN`, delta 90 |
 | CO-1 — all auditors appear in resource summary, including unassigned | ☑ (partially — all *assigned* auditors observed; a zero-hour auditor case wasn't present in this particular run's resource directory) | Same file — 4 auditors (Jan Bakker, Sara Li, Mehmet Yilmaz, Priya Nair) all listed with status |
 | CO-2 — every control has ≥1 ToD + ≥1 ToE | ☑ | Same file — spot-checked control #1 of 9; both `test_of_design` and `tests_of_effectiveness` populated |
 | CO-2 — `INQUIRY_ONLY` avoided/raised appropriately | ☐ | Not spot-checked against a specific High-significance, inquiry-only case — needs a targeted test RCM |
@@ -97,3 +97,7 @@ Honest gaps, mostly carried directly from the plan's own "Out of scope" section 
 | CO-4 — run log traceability | ☐ | `work_program_log.json` exists per run (confirmed present) but its contents weren't cross-checked against the JSON output for this document |
 
 Next step per the plan's own §10: review by someone with GIAS 13.5/13.6 expertise, plus a deliberately adversarial test RCM constructed to exercise all six sufficiency flags (only 2 of 6 have been observed firing in the one real run inspected so far).
+
+## 7. Observability
+
+Logged today: every run writes `work_program_log.json` (timestamps, API entrypoint, model, system prompt, per-request user prompts, raw responses, token usage) next to the JSON/Markdown/Excel outputs. Missing: no error/retry logging beyond that file, no alerting, no log integrity protection (plain local file), and no retention policy — the log can contain real RCM data. `.gitignore` covers `outputs/*.json|md|xlsx`; the formerly tracked per-model example folders were removed on 2026-10-04, but earlier sample logs remain in git history and any new committed run folder must never hold real engagement data.

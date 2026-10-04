@@ -148,15 +148,7 @@ Audit-Work-Program-Agent-UC-8-/
 └── outputs/                       ← default --output target (gitignored — see .gitignore)
 ```
 
-Three example runs are also committed for reference/comparison —
-`outputs Haiku/`, `outputs Sonnet/`, `outputs Opus/` — one full run per
-model against the same `Input/` files. These are **not** covered by
-`.gitignore` (it only ignores the literal `outputs/*.json|*.md|*.xlsx`
-default path) — whether that's intentional or should be tidied up/gitignored
-is worth a maintainer decision, not assumed here. The script itself
-defaults to `claude-opus-4-7` (`MODEL` constant in
-`work_program_generator.py`) regardless of which of these folders you're
-comparing against.
+The per-model example runs (`outputs Haiku/`, `outputs Sonnet/`, `outputs Opus/`) were removed on 2026-10-04; they remain in git history.
 
 ---
 
