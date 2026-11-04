@@ -35,6 +35,16 @@ Every run writes four files to the output folder:
 
 ---
 
+## Prerequisites
+
+- Python: TODO(owner): state the supported Python version. The code uses
+  built-in generic annotations such as `list[dict]`, which need Python 3.9 or
+  newer.
+- An Anthropic API key, supplied as the environment variable
+  `ANTHROPIC_API_KEY` (via `.env`, see `.env.example`). Never hard-code it.
+
+---
+
 ## Installation
 
 ```bash
@@ -166,3 +176,38 @@ The per-model example runs (`outputs Haiku/`, `outputs Sonnet/`, `outputs Opus/`
 - No real audit evidence, credentials, or personal data committed
 - API keys loaded from environment variables only; `.env` excluded from Claude reads via `.claudeignore`
 
+---
+
+## Model & data residency
+
+- Model: Anthropic Claude through the Anthropic Message Batches API. The model
+  is set in `work_program_generator.py` (`MODEL = "claude-opus-4-7"`; Sonnet
+  and Haiku alternatives are commented out next to it).
+- Data sent to the model: for each control, the RCM entry and the auditor
+  resource pool (names, skills, available hours).
+- TODO(owner): state where this data is processed and retained (Anthropic API
+  region and data-retention terms), and whether an EU-hosted or local model
+  option is supported.
+
+---
+
+## Limitations & human review
+
+- The generated work program is a **planning draft**. A human auditor must
+  review it before use; QA review by the CAE (UC9) is a separate, still
+  required step.
+- Proposed CAAT scripts are not executed by the agent.
+- Independence checks match names literally; role-to-person conflicts are not
+  detected.
+- Full list of known gaps: [`AUDIT-CRITERIA.md` §5](AUDIT-CRITERIA.md#5-coverage-gaps).
+
+---
+
+## License, contact & plan
+
+- License: TODO(owner): licence to be decided by Stichting SAAF.
+- Maintainer: Olaf de Vriend (per `AUDIT-CRITERIA.md`). TODO(owner): add a
+  contact channel.
+- Plan: [`PLAN inge-garretsen-audit-work-program-agent.md`](PLAN%20inge-garretsen-audit-work-program-agent.md)
+  in this repo; also in the main repo at
+  [`plans/hackathon-2/inge-garretsen-audit-work-program-agent.md`](https://github.com/SAAF-Project/SAAF-Project/blob/main/plans/hackathon-2/inge-garretsen-audit-work-program-agent.md).
