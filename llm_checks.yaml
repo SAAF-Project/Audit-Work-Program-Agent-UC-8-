@@ -31,8 +31,18 @@
     Every `work_program[].tests_of_effectiveness[]`: `population`, `sampling_approach.method`,
     `sampling_approach.sample_size`, `sampling_approach.rationale` and `evidence`, next to the entry's
     `control_frequency` and the RCM control's `frequency`.
-    Runs after [code] CO-2.4, which confirms every test states a method and, unless it tests the full population, a sample size.
+    Runs after [code] CO-2.4, which confirms every test states a method and, unless it is a full-population or
+    exception-based test, a sample size.
   pass_when: Does every test of effectiveness use evidence and a sample size or period that a control of its RCM frequency can produce, for example no 25-item sample of a quarterly control?
+
+- id: CO-2.7
+  name: tests without a sample cover every item
+  look_for: |
+    Every `work_program[].tests_of_effectiveness[]` whose `sampling_approach.method` is "full population" (possibly
+    with extra words, such as "Full population (CAAT)") or "exception-based" and whose `sampling_approach.sample_size`
+    is null: its `sampling_approach.rationale` and `population`. If the program has no such test, the check passes
+    without a judge. Runs after [code] CO-2.4, which allows the null sample size for these two methods.
+  pass_when: Does every such test's rationale say that every item is tested (for "exception-based", every logged exception) and name the population or list that is tested in full, rather than a subset or a sample?
 
 - id: CO-3.2
   name: SAMPLE_TOO_SMALL raised for small unjustified samples
@@ -40,7 +50,7 @@
     The tests of effectiveness that a program first lists: those whose `sampling_approach.sample_size` is below 25
     and whose `sampling_approach.rationale` is empty. For each, its `population` and the entry's `sufficiency_flags`.
     The population size is free text, which is why a judge reads it. If the program lists no test, the check passes
-    without a judge. Runs after [code] CO-2.4, which confirms every sampled test states a sample size.
+    without a judge. Runs after [code] CO-2.4, which confirms every sampled test states a sample size (full-population and exception-based tests may leave it null).
   pass_when: Does every listed test whose population is larger than 100 items belong to an entry whose sufficiency_flags include SAMPLE_TOO_SMALL?
 
 - id: CO-3.3
