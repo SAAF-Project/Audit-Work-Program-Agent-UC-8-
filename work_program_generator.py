@@ -13,6 +13,7 @@ Usage:
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime
@@ -278,6 +279,58 @@ SUFFICIENCY_FLAGS = {
 # AUDIT-CRITERIA CO-2.2: "High" (or "Key") significance. Compared case-insensitively.
 HIGH_SIGNIFICANCE = {"high", "key"}
 
+# INQUIRY_ONLY. The model writes the methodology as free text ("Inspection and inquiry", "Inquiry of the control
+# owner"), so an exact match on the word "inquiry" would almost never fire. A methodology is inquiry-only when it
+# names inquiry (or an interview) and none of the other methods the prompt allows.
+_INQUIRY_TERMS = re.compile(r"\b(?:inquir|enquir|interview)", re.IGNORECASE)
+_OTHER_METHOD_TERMS = re.compile(
+    r"inspect|observ|re-?perform|recalculat|recomput|analytic|caat|computer-assisted|confirm|walk-?through",
+    re.IGNORECASE,
+)
+
+
+def is_inquiry_only(methodology) -> bool:
+    text = methodology if isinstance(methodology, str) else ""
+    return bool(_INQUIRY_TERMS.search(text)) and not _OTHER_METHOD_TERMS.search(text)
+
+
+# PERIOD_INCOMPLETE. A population is free text, so this is a heuristic, not a proof of coverage: the population must
+# name every year of the scope period and, when it names months at all, the first and the last month of the scope.
+_MONTH_NAMES = re.compile(
+    r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?"
+    r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b",
+    re.IGNORECASE,
+)
+_YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
+
+
+_MONTH_ORDER = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+
+def _month_numbers(text: str) -> list:
+    """Month numbers (1-12) named in ``text``, in order. A lower-case "may" is the verb, not the month."""
+    return [
+        _MONTH_ORDER.index(match.group(1)[:3].lower()) + 1
+        for match in _MONTH_NAMES.finditer(text)
+        if match.group(1) != "may"
+    ]
+
+
+def period_not_covered(population, scope_period: str) -> bool:
+    """True when the population text does not plausibly cover the whole audit scope period."""
+    text = population if isinstance(population, str) else ""
+    scope_years = set(_YEAR.findall(scope_period))
+    if not scope_years:
+        # A scope period without a year (an unusual setting): keep the old test on its last segment.
+        return scope_period.split("-")[-1].strip() not in text
+    if not scope_years <= set(_YEAR.findall(text)):
+        return True
+    scope_months = _month_numbers(scope_period)
+    named = set(_month_numbers(text))
+    if scope_months and named and not {scope_months[0], scope_months[-1]} <= named:
+        return True
+    return False
+
 
 def sufficiency_check(entry: dict, significance: str) -> dict:
     flags = []
@@ -285,11 +338,7 @@ def sufficiency_check(entry: dict, significance: str) -> dict:
 
     # INQUIRY_ONLY
     if str(significance or "").strip().lower() in HIGH_SIGNIFICANCE and toe_steps:
-        all_inquiry = all(
-            (s.get("methodology") or "").lower() == "inquiry"
-            for s in toe_steps
-        )
-        if all_inquiry:
+        if all(is_inquiry_only(s.get("methodology")) for s in toe_steps):
             flags.append("INQUIRY_ONLY")
 
     # EVIDENCE_MISSING: any step is missing an evidence source
@@ -322,9 +371,8 @@ def sufficiency_check(entry: dict, significance: str) -> dict:
     ):
         flags.append("POPULATION_NOT_RECONCILED")
 
-    # PERIOD_INCOMPLETE: any step's population doesn't reference the scope year
-    scope_year = AUDIT_SCOPE_PERIOD.split("-")[-1].strip()
-    if any(scope_year not in (step.get("population", "") or "") for step in toe_steps):
+    # PERIOD_INCOMPLETE: any step's population does not plausibly cover the scope period (see period_not_covered)
+    if any(period_not_covered(step.get("population"), AUDIT_SCOPE_PERIOD) for step in toe_steps):
         flags.append("PERIOD_INCOMPLETE")
 
     # INDEPENDENCE_GAP

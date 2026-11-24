@@ -58,8 +58,9 @@
   look_for: |
     Every `work_program[].tests_of_effectiveness[].population` (the period it covers) and the entry's
     `sufficiency_flags`, next to the scope period in `requests[].user_prompt` of the log ("Audit scope period: ...").
-    `sufficiency_check()` only checks that the scope year appears in the population, so "Q1 2025" passes it; the
-    judge decides whether the period covers the whole scope.
+    `sufficiency_check()` only checks that every scope year appears in the population and, when the population names
+    months, that it names the first and last month of the scope, so "Q1 2025" passes it; the judge decides whether
+    the period covers the whole scope.
     Runs after [code] CO-3.7, which confirms every entry has a `sufficiency_flags` list.
   pass_when: Does every entry with a test whose population covers less than the audit scope period carry PERIOD_INCOMPLETE?
 
