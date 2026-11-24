@@ -170,3 +170,19 @@ def test_main_exits_zero_when_every_request_succeeded(monkeypatch, tmp_path):
     out = run_main(monkeypatch, tmp_path, {"C-1": model_entry("C-1")}, ["C-1"])
     wpg.main()  # a SystemExit here would fail the test
     assert json.loads(out.read_text(encoding="utf-8"))["run_status"] == "complete"
+
+
+# --- CO-2.4 / CO-2.7: tests of every item have no sample size ------------------------------------------------------
+
+@pytest.mark.parametrize("method", ["full population", "Full population (CAAT)", "exception-based"])
+@pytest.mark.parametrize("rationale", ["Test 100% of the logged exceptions", ""])
+def test_a_test_of_every_item_without_a_sample_size_does_not_raise_sample_too_small(method, rationale):
+    step = toe(sampling_approach={"method": method, "sample_size": None, "rationale": rationale})
+    flags = wpg.sufficiency_check({"tests_of_effectiveness": [step]}, "Medium")["sufficiency_flags"]
+    assert "SAMPLE_TOO_SMALL" not in flags
+
+
+def test_a_small_unjustified_sample_still_raises_sample_too_small():
+    step = toe(sampling_approach={"method": "random", "sample_size": 10, "rationale": ""})
+    flags = wpg.sufficiency_check({"tests_of_effectiveness": [step]}, "Medium")["sufficiency_flags"]
+    assert "SAMPLE_TOO_SMALL" in flags
