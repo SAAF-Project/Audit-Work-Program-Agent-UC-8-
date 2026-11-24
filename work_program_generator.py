@@ -253,7 +253,7 @@ def call_claude_batch(
 
 SUFFICIENCY_FLAGS = {
     "INQUIRY_ONLY": (
-        "All ToE steps use inquiry as sole method for a High-significance risk"
+        "All ToE steps use inquiry as sole method for a High- or Key-significance risk"
     ),
     "EVIDENCE_MISSING": (
         "No evidence source specified for a test step"
@@ -275,12 +275,16 @@ SUFFICIENCY_FLAGS = {
 }
 
 
+# AUDIT-CRITERIA CO-2.2: "High" (or "Key") significance. Compared case-insensitively.
+HIGH_SIGNIFICANCE = {"high", "key"}
+
+
 def sufficiency_check(entry: dict, significance: str) -> dict:
     flags = []
     toe_steps = entry.get("tests_of_effectiveness", [])
 
     # INQUIRY_ONLY
-    if significance == "High" and toe_steps:
+    if str(significance or "").strip().lower() in HIGH_SIGNIFICANCE and toe_steps:
         all_inquiry = all(
             (s.get("methodology") or "").lower() == "inquiry"
             for s in toe_steps
@@ -481,6 +485,11 @@ def check_resource_totals(
 # Markdown output
 # ---------------------------------------------------------------------------
 
+def failed_control_ids(work_program: list[dict]) -> list[str]:
+    """Control IDs whose model request failed: they have an ``error`` entry instead of a work program."""
+    return [str(entry.get("control_id", "unknown")) for entry in work_program if "error" in entry]
+
+
 def to_markdown(work_program: list[dict], resource_alert: dict) -> str:
     lines = [
         "# Audit Work Program",
@@ -488,12 +497,30 @@ def to_markdown(work_program: list[dict], resource_alert: dict) -> str:
         "",
     ]
 
+    # AUDIT-CRITERIA N-9: a run in which a model request failed must not read as a complete work program.
+    failed = failed_control_ids(work_program)
+    if failed:
+        lines += [
+            f"> ⚠️ **INCOMPLETE — {len(failed)} of {len(work_program)} controls have no work program "
+            f"because the model request failed: {', '.join(failed)}.** "
+            "Do not use this document as a complete work program. Re-run the agent.",
+            "",
+        ]
+
     for entry in work_program:
+        if "error" in entry:
+            lines += [
+                "---",
+                f"## {entry.get('control_id', 'unknown control')} — NO WORK PROGRAM GENERATED",
+                f"**ERROR:** {entry['error']}",
+                "",
+            ]
+            continue
         lines += [
             f"---",
-            f"## {entry['control_id']} — {entry['control']}",
-            f"**Risk:** {entry['risk_id']} — {entry['risk']}  ",
-            f"**Significance:** {entry['significance']}  ",
+            f"## {entry.get('control_id', 'n/a')} — {entry.get('control', 'n/a')}",
+            f"**Risk:** {entry.get('risk_id', 'n/a')} — {entry.get('risk', 'n/a')}  ",
+            f"**Significance:** {entry.get('significance', 'n/a')}  ",
             f"**Control objective:** {entry.get('control_objective', 'n/a')}  ",
             f"**Frequency:** {entry.get('control_frequency', 'n/a')}  ",
             f"**Owner:** {entry.get('control_owner', 'n/a')}",
@@ -722,22 +749,31 @@ def generate_work_program(rcm_data: dict, auditors: list[dict]) -> dict:
         print(f"  {ctrl_id}...", end=" ")
 
         if isinstance(result, Exception) or result is None:
-            print(f"ERROR — {result}")
-            work_program.append({"control_id": ctrl_id, "error": str(result)})
+            message = "no result returned for this control" if result is None else str(result)
+            print(f"ERROR — {message}")
+            work_program.append({"control_id": ctrl_id, "error": message})
             continue
 
         try:
             entry = sufficiency_check(result, control.get("significance", ""))
             work_program.append(entry)
             print(f"OK — {len(entry.get('sufficiency_flags', []))} flag(s)")
-        except (KeyError, TypeError) as exc:
+        except (KeyError, TypeError, AttributeError) as exc:
             print(f"ERROR — {exc}")
             work_program.append({"control_id": ctrl_id, "error": str(exc)})
 
     distribute_assignments(work_program, auditors)
     check_assignment_independence(work_program)
     resource_alert = check_resource_totals(work_program, auditors)
-    return {"work_program": work_program, "resource_alert": resource_alert, "run_log": run_log}
+    # AUDIT-CRITERIA N-9: say in the output itself whether every control got a work program.
+    failed = failed_control_ids(work_program)
+    return {
+        "run_status": "incomplete" if failed else "complete",
+        "failed_controls": failed,
+        "work_program": work_program,
+        "resource_alert": resource_alert,
+        "run_log": run_log,
+    }
 
 
 def main() -> None:
@@ -818,6 +854,14 @@ def main() -> None:
         print("\n🟢 No resource overruns detected.")
 
     print(f"\n{'='*60}\n")
+
+    # AUDIT-CRITERIA N-9: every file is written (the log shows what failed), but a run in which a model request
+    # failed never exits 0.
+    if result["run_status"] != "complete":
+        sys.exit(
+            f"ERROR: incomplete run: no work program for {len(result['failed_controls'])} control(s): "
+            f"{', '.join(result['failed_controls'])}. The outputs above are marked INCOMPLETE; re-run the agent."
+        )
 
 
 if __name__ == "__main__":

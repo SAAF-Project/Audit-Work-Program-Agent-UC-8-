@@ -23,7 +23,16 @@ python work_program_generator.py \
     --output outputs/work_program.json
 ```
 
-Produces four files in `outputs/`: `.json`, `.md`, `.xlsx`, `_log.json`.
+Produces four files in `outputs/`: `.json`, `.md`, `.xlsx`, `_log.json`. If a model request fails for any control, all four are still written, marked `run_status: incomplete` (JSON) and with an INCOMPLETE banner (Markdown), and the run exits non-zero.
+
+## Tests
+
+```bash
+pip install pytest
+python -m pytest tests
+```
+
+Offline: a placeholder API key is set by `tests/conftest.py` and the model call is stubbed, so no key, network or real audit data is used. Today the tests cover only AUDIT-CRITERIA CO-2.2 and N-9; the other `[code]` criteria are still untested.
 
 ## Architecture
 
