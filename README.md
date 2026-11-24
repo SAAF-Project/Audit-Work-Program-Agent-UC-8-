@@ -37,9 +37,8 @@ Every run writes four files to the output folder:
 
 ## Prerequisites
 
-- Python: TODO(owner): state the supported Python version. The code uses
-  built-in generic annotations such as `list[dict]`, which need Python 3.9 or
-  newer.
+- Python: 3.10 or newer. The code uses `dict | Exception` in type annotations,
+  which fails on Python 3.9. Tested on Python 3.12.
 - An Anthropic API key, supplied as the environment variable
   `ANTHROPIC_API_KEY` (via `.env`, see `.env.example`). Never hard-code it.
 
@@ -185,9 +184,12 @@ The per-model example runs (`outputs Haiku/`, `outputs Sonnet/`, `outputs Opus/`
   and Haiku alternatives are commented out next to it).
 - Data sent to the model: for each control, the RCM entry and the auditor
   resource pool (names, skills, available hours).
-- TODO(owner): state where this data is processed and retained (Anthropic API
-  region and data-retention terms), and whether an EU-hosted or local model
-  option is supported.
+- Where the data goes: it is processed by Anthropic under the API terms of the
+  account used. Region and data retention follow those terms. No EU-hosted or
+  local model option is supported.
+- Local log: `work_program_log.json` keeps every prompt and raw answer,
+  including RCM data and auditor names, and there is no retention policy.
+  Delete it when the engagement ends.
 
 ---
 
@@ -206,8 +208,8 @@ The per-model example runs (`outputs Haiku/`, `outputs Sonnet/`, `outputs Opus/`
 ## License, contact & plan
 
 - License: TODO(owner): licence to be decided by Stichting SAAF.
-- Maintainer: Olaf de Vriend (per `AUDIT-CRITERIA.md`). TODO(owner): add a
-  contact channel.
+- Maintainer: Olaf de Vriend (per `AUDIT-CRITERIA.md`). Contact: open an issue
+  in this repository.
 - Plan: [`PLAN inge-garretsen-audit-work-program-agent.md`](PLAN%20inge-garretsen-audit-work-program-agent.md)
   in this repo; also in the main repo at
   [`plans/hackathon-2/inge-garretsen-audit-work-program-agent.md`](https://github.com/SAAF-Project/SAAF-Project/blob/main/plans/hackathon-2/inge-garretsen-audit-work-program-agent.md).
