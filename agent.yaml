@@ -1,0 +1,40 @@
+# agent.yaml for the Audit Work Program agent (UC8)
+# Shape: agent.example.yaml in SAAF-Project/saaf-living-map (SAAF standard 2).
+# Based on work_program_generator.py, README.md and AUDIT-CRITERIA.md in this repo.
+
+name: Work Program (UC8)
+repo: SAAF-Project/Audit-Work-Program-Agent-UC-8-
+island: planning            # GIAS Audit Planning Pipeline
+maturity: building          # no automated tests yet; "ready" once tests and CI exist
+category: Compliance
+language: Python
+depends_on:
+  - SAAF-Project/RCM-Builder   # reads the risk-control matrix that UC7 produces
+tags: [audit, work-program, gias, uc8, anthropic]
+open_slots: 0
+description: Turns a UC7 risk-control matrix into a GIAS 13.5/13.6 work program (test of design, tests of effectiveness, sufficiency flags and auditor assignments) as JSON, Markdown and Excel.
+
+# Proposed fields (not read by the map yet):
+# plan: inge-garretsen-audit-work-program-agent   # CHECK: the plan's slug in SAAF-Project
+# owners: [odevriend, TonyBarratt100]             # CHECK with Olaf, the listed maintainer
+
+# The mandate: what this agent may and may not do. Checked by the map, never published.
+mandate:
+  purpose: Draft an engagement work program from an approved UC7 risk-control matrix and a resource directory, for an auditor to review; not an audit-ready plan.
+  allowed_tools: [read_rcm, read_resource_directory, claude_api, write_workprogram]
+  forbidden_actions:
+    - action: change_own_config
+      rationale: Changes to this mandate go through a pull request.
+    - action: modify_source_data
+      rationale: The RCM and resource directory are the evidence base; outputs go to the output folder and must never overwrite an input.
+    - action: invent_control_facts
+      rationale: Owners, frequencies and descriptions not in the RCM must be null, never made up (system prompt and AUDIT-CRITERIA CO-4).
+    - action: execute_caat_scripts
+      rationale: CAAT pseudocode is a proposal for an analyst to run, not something the agent runs itself.
+    - action: present_as_audit_ready
+      rationale: A generated work program is a planning draft; QA review by the CAE (UC9) is still required.
+  trusted_inputs: [rcm_from_uc7, resource_directory]   # anything else is untrusted
+  human_approval_required_for: [using the work program for fieldwork (UC9 QA review by the CAE)]
+  evidence_policy: cite_only_given_context             # every step traces to a control in the RCM
+  max_runtime_minutes: 120                             # CHECK: batch API calls can take a while
+  sharing: standard_is_shared_mandate_is_private
