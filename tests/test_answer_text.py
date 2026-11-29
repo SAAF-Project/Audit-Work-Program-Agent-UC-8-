@@ -24,6 +24,8 @@ def batch_result(control_id, msg):
 
 
 class FakeBatches:
+    source = "synthetic"
+
     def __init__(self, results):
         self._results = results
         self.created = []
@@ -32,12 +34,12 @@ class FakeBatches:
         self.created = requests
         return SimpleNamespace(id="batch_synthetic", processing_status="ended")
 
-    def results(self, batch_id):
+    def results(self, batch, batch_id):
         return iter(self._results)
 
 
 def use_batch(monkeypatch, results):
-    monkeypatch.setattr(wpg, "client", SimpleNamespace(messages=SimpleNamespace(batches=FakeBatches(results))))
+    monkeypatch.setattr(wpg, "provider_batches", lambda: FakeBatches(results))
 
 
 # --- _answer_text --------------------------------------------------------------------------------------------------

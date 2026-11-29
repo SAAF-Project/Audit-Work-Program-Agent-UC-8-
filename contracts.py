@@ -129,6 +129,9 @@ def validate_work_program(report):
         if report[key] != log[key]:
             raise ValueError(f"Work program: trace {key} does not match the report")
 
+    if report.get("publication_generation") != log.get("publication_generation"):
+        raise ValueError("Work program: publication generation differs between the report and trace")
+
     demo = report["mode"] == "demo"
     if demo:
         if any(log[field] is not None for field in ("api_entrypoint", "batch_id", "model")):

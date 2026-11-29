@@ -146,6 +146,10 @@
         "pattern": "^[A-Za-z0-9_-]{1,64}(?![\\s\\S])"
       },
       "uniqueItems": true
+    },
+    "publication_generation": {
+      "type": "string",
+      "pattern": "^g-[0-9a-f]{32}(?![\\s\\S])"
     }
   },
   "required": [
@@ -738,6 +742,10 @@
             "null"
           ],
           "pattern": "^[A-Za-z0-9_-]+(?![\\s\\S])"
+        },
+        "publication_generation": {
+          "type": "string",
+          "pattern": "^g-[0-9a-f]{32}(?![\\s\\S])"
         }
       },
       "required": [

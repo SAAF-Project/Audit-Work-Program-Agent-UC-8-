@@ -30,9 +30,11 @@ python work_program_generator.py \
     --output outputs/work_program.json
 ```
 
-The provider path sends one request per control occurrence. Before the POST it writes a private local checkpoint beside the requested output. It records the returned batch ID before polling or reading results and checkpoints each verified result. For an unfinished known batch, rerun the same command with `--resume`, the same inputs and output path, and the same model and scope. This retrieves the existing batch. Changed inputs or requests, a missing batch ID and a previous completed run block the resume. If the submission outcome is unknown, reconcile it with the provider before submitting anywhere, including under a new output path. A polling timeout can occur while the provider still has the batch.
+The provider path sends one request per control occurrence. Before the POST it writes a private local checkpoint beside the requested output. It records the returned batch ID before polling or reading results and checkpoints each verified result. The result request uses the finished metadata for that exact ID and the documented HTTPS endpoint on the configured provider. An unexpected identity, URL or redirect cannot supply batch results. [Claude API Reference](https://platform.claude.com/docs/en/api/messages/batches/results).
 
-Use a dedicated output directory per active run. After an interruption, confirm the process has stopped before clearing its local run lock. Keep the hidden `.<output-stem>.uc8-batch/` checkpoint with the private run records. It includes prior generation statuses and verified response text.
+For an unfinished known batch, rerun the same command with `--resume`, the same input bytes and output path, and the same provider, model and scope. This retrieves the existing batch. Changed inputs or requests, a missing batch ID and a previous completed run block the resume. If the submission outcome is unknown, reconcile it with the provider before submitting anywhere, including under a new output path. A polling timeout can occur while the provider still has the batch.
+
+Use a dedicated output directory per active run. After an interruption, confirm the process has stopped before clearing its local run lock. Keep the hidden `.<output-stem>.uc8-batch/` checkpoint with the private run records. It includes prior generation statuses and verified response text. The first verified receipt and any distinct later receipt for the same request are kept separately. A contradiction remains incomplete on every retrieval. Preserve the checkpoint and bring both receipts to the provider and reviewer for reconciliation before making a new run decision. Older candidate checkpoint formats are preserved and refused for automatic resume because they lack the current receipt guarantees.
 
 ## Input contracts
 
@@ -53,6 +55,20 @@ Use a dedicated output directory per active run. After an interruption, confirm 
 `complete` means every expected occurrence received exactly one response that passed the planning contract. A missing objective for a described control is a planning error. Resource exceptions and sufficiency flags still require review. A missing, failed, duplicated, unexpected or invalid response, or a batch retrieval, decode or transport problem, makes the run `incomplete` and the CLI exit nonzero. Incomplete artifacts retain verified entries and identify failed occurrence request IDs and batch-wide issues. During a resumed run a verified checkpoint row can be retained when the current retrieval omits it. The run remains incomplete until a single retrieval has every valid response. Invalid inputs stop before artifact generation.
 
 Each entry contains its original `risk_id`, `control_id`, RCM JSON Pointer, request ID and upstream references when supplied. Across risks, a shared control ID has one unique deterministic request ID per occurrence. Use the risk ID with the control ID, or use the request ID, to join occurrence-level records. The report and log record SHA-256 digests of both inputs. CLI digests cover the exact bytes read. The in-process interface defaults to sorted, compact UTF-8 JSON digests. Structured planning fields cannot carry test conclusions or observed exceptions. These outputs can contain sensitive engagement information, including the prompt and raw response in both JSON files. Use `contracts.validate_work_program(report)` when consuming the JSON in Python. It applies the structural schema and correlates occurrence counts, request and response records, provenance, status and token totals.
+
+### Publication and recovery
+
+The CLI renders the four artifacts and a SHA-256 commit record into one versioned local directory. The familiar output names are relative symlinks through a single generation pointer. After a stopped process they lead to the previous generation or the newly committed generation. Previously committed bytes remain in the private publication directory. Use a local filesystem that supports symlinks, atomic rename and directory synchronization.
+
+Pin one generation before reading or copying several files. The verifier checks the commit record and each artifact's bytes, prints the generation's status, and returns paths that will keep referring to that set even if a later run publishes another one.
+
+```sh
+python work_program_generator.py --verify-publication --output outputs/work_program.json
+```
+
+A verified publication may contain an explicitly incomplete work program. Generation identifiers in JSON, Markdown, Excel and the trace allow detached copies to be compared. The commit record verifies local consistency and is unsigned. `contracts.validate_work_program` checks the report's internal relationships. To verify source attribution, also compare the recorded input digest and resolve the pointers against that RCM.
+
+If all four ordinary legacy files exist at the requested names, their bytes are retained as an unverified snapshot during the first successful conversion. A partial legacy set stays in place and requires another output stem. Keep the private `.<output-stem>.uc8-publication/` directory with the working aliases. Apply the engagement's retention policy to the generations, checkpoint and any copied files. The proof covers process interruption on a local filesystem. Checkpoint status can lag an already committed generation if the process stops after publishing and before recording its outcome.
 
 ## SAAF handoffs
 

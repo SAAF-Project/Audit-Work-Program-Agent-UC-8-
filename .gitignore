@@ -18,6 +18,8 @@ outputs/
 .uc8-run.lock/
 .uc8-stage-*/
 .*.uc8-batch/
+.*.uc8-publication/
+.*.uc8-alias-*
 test-results.xml
 
 # OS-bestanden

@@ -172,7 +172,7 @@ def successfully_answer(control_id, *, response_id=None, **message_options):
 
 def test_valid_out_of_order_responses_preserve_input_order_and_trace(monkeypatch):
     fake = FakeBatches([successfully_answer("C-2"), successfully_answer("C-1")])
-    monkeypatch.setattr(wpg, "client", SimpleNamespace(messages=SimpleNamespace(batches=fake)))
+    monkeypatch.setattr(wpg, "provider_batches", lambda: fake)
     report = wpg.generate_work_program(make_rcm("C-1", "C-2"), AUDITORS)
     assert report["run_status"] == "complete"
     assert [entry["control_id"] for entry in report["work_program"]] == ["C-1", "C-2"]
@@ -234,12 +234,12 @@ def test_apparently_valid_json_with_truncated_stop_reason_fails(monkeypatch):
 @pytest.mark.parametrize("failure", [TimeoutError(), httpx.ReadError("stream interrupted"), json.JSONDecodeError("invalid JSONL", "!", 0)])
 def test_transport_failure_after_all_expected_rows_is_still_incomplete(monkeypatch, failure):
     class InterruptedResults(FakeBatches):
-        def results(self, batch_id):
+        def results(self, batch, batch_id):
             yield successfully_answer("C-1")
             raise failure
 
     batches = InterruptedResults([])
-    monkeypatch.setattr(wpg, "client", SimpleNamespace(messages=SimpleNamespace(batches=batches)))
+    monkeypatch.setattr(wpg, "provider_batches", lambda: batches)
     report = wpg.generate_work_program(make_rcm("C-1"), AUDITORS)
     assert report["run_status"] == "incomplete"
     assert not report["failed_controls"]
@@ -336,18 +336,19 @@ def test_render_failure_preserves_previous_artifacts(monkeypatch, tmp_path):
     output = tmp_path / "work_program.json"
     monkeypatch.setattr(sys, "argv", ["work_program_generator.py", "--demo", "--output", str(output)])
     wpg.main()
-    published = {path: path.read_bytes() for path in tmp_path.iterdir()}
+    paths = wpg.artifact_paths(output)
+    published = {path: path.read_bytes() for path in paths.values()}
     original_replace = Path.replace
 
-    def fail_when_publishing_spreadsheet(path, target):
-        if path.name == output.with_suffix(".xlsx").name:
+    def fail_when_switching_generation(path, target):
+        if target == wpg.Publication(paths).current:
             raise OSError("synthetic filesystem failure")
         return original_replace(path, target)
 
-    monkeypatch.setattr(Path, "replace", fail_when_publishing_spreadsheet)
+    monkeypatch.setattr(Path, "replace", fail_when_switching_generation)
     with pytest.raises(SystemExit, match="synthetic filesystem failure"):
         wpg.main()
-    assert {path: path.read_bytes() for path in tmp_path.iterdir()} == published
+    assert {path: path.read_bytes() for path in paths.values()} == published
 
 
 def test_excel_keeps_error_shaped_strings_as_text(tmp_path):

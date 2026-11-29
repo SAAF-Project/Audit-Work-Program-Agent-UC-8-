@@ -59,10 +59,14 @@ class NativeBatch:
         monkeypatch.setattr(socket.socket, "connect", forbid_network)
         monkeypatch.setattr(socket.socket, "connect_ex", forbid_network)
 
-    def run(self, rows=(), *, results_url=True, lose_submission=False, error_status=None, resume=False):
+    def run(
+        self, rows=(), *, results_url=True, lose_submission=False, error_status=None, resume=False,
+        created=None, retrieved=None, redirect=None,
+    ):
+        results_path = f"/v1/messages/batches/{BATCH_ID}/results"
         batch = {
             "id": BATCH_ID, "type": "message_batch", "processing_status": "ended",
-            "results_url": f"{BASE_URL}/results" if results_url else None,
+            "results_url": f"{BASE_URL}{results_path}" if results_url else None,
         }
 
         def answer(request):
@@ -75,16 +79,20 @@ class NativeBatch:
                 self.sent = json.loads(request.content)["requests"]
                 if lose_submission:
                     raise httpx.ReadError("mock response lost after submission", request=request)
+                return httpx.Response(200, json=batch | (created or {}))
             else:
                 assert state["batch_id"] == BATCH_ID, "the ID must be durable before the first GET"
-            if request.url.path == "/results":
+            if request.url.path == results_path:
+                if redirect is not None:
+                    return httpx.Response(302, headers={"location": redirect})
                 if error_status is not None:
                     return httpx.Response(error_status, json={
                         "type": "error", "error": {"type": "internal_server_error", "message": "synthetic"},
                     })
                 body = b"".join(row if isinstance(row, bytes) else (json.dumps(row) + "\n").encode() for row in rows)
                 return httpx.Response(200, content=body, headers={"content-type": "application/binary"})
-            return httpx.Response(200, json=batch)
+            assert request.url.path == f"/v1/messages/batches/{BATCH_ID}", f"unexpected fetch: {request.url}"
+            return httpx.Response(200, json=batch | (retrieved or {}))
 
         with httpx.Client(transport=httpx.MockTransport(answer), trust_env=False) as transport:
             native = Anthropic(api_key="fixture-key-not-for-a-provider", max_retries=0, base_url=BASE_URL, http_client=transport)
@@ -94,6 +102,9 @@ class NativeBatch:
             ]
             self.monkeypatch.setattr(sys, "argv", arguments + (["--resume"] if resume else []))
             wpg.main()
+
+    def receipt(self, request_id):
+        return wpg.BatchCheckpoint(self.checkpoint, resume=True).receipt_path(request_id)
 
     @property
     def state(self):
@@ -117,7 +128,7 @@ def test_native_finished_batch_without_results_url_has_four_incomplete_artifacts
     report = run.report("incomplete")
     assert report["run_log"]["batch_id"] == run.state["batch_id"] == BATCH_ID
     assert report["failed_request_ids"] == ["C-1", "C-2"]
-    assert run.calls == [("POST", "/v1/messages/batches"), ("GET", f"/v1/messages/batches/{BATCH_ID}")]
+    assert run.calls == [("POST", "/v1/messages/batches")]
 
 
 def test_native_success_row_without_message_keeps_other_rows(tmp_path, monkeypatch):
@@ -129,9 +140,9 @@ def test_native_success_row_without_message_keeps_other_rows(tmp_path, monkeypat
     assert [row["control_id"] for row in report["work_program"] if "error" not in row] == ["C-1", "C-3"]
     assert "message content" in report["work_program"][1]["error"]
     assert report["run_log"]["responses"][1]["status"] == "malformed"
-    assert (run.checkpoint / "C-1.jsonl-row").is_file()
-    assert (run.checkpoint / "C-3.jsonl-row").is_file()
-    assert not (run.checkpoint / "C-2.jsonl-row").exists()
+    assert run.receipt("C-1").is_file()
+    assert run.receipt("C-3").is_file()
+    assert not run.receipt("C-2").exists()
 
 
 @pytest.mark.parametrize(("bad", "message"), [(b"\xff\n", "UnicodeDecodeError"), (b"no-json\n", "JSONDecodeError")])
@@ -143,7 +154,7 @@ def test_native_decode_failure_keeps_the_earlier_verified_row(tmp_path, monkeypa
     assert report["failed_request_ids"] == ["C-2"]
     assert report["run_log"]["batch_id"] == run.state["batch_id"] == BATCH_ID
     assert "test_of_design" in report["work_program"][0]
-    assert (run.checkpoint / "C-1.jsonl-row").is_file()
+    assert run.receipt("C-1").is_file()
     assert sum(method == "POST" for method, _ in run.calls) == 1
 
 
@@ -152,7 +163,7 @@ def test_native_results_http_failure_retains_known_id_and_does_not_retry(tmp_pat
     with pytest.raises(SystemExit, match="InternalServerError"):
         run.run(error_status=500)
     assert run.report("incomplete")["run_log"]["batch_id"] == BATCH_ID
-    assert [method for method, _ in run.calls] == ["POST", "GET", "GET"]
+    assert [method for method, _ in run.calls] == ["POST", "GET"]
 
 
 def test_native_unknown_post_outcome_is_never_retried(tmp_path, monkeypatch):
@@ -175,7 +186,7 @@ def test_native_resume_replays_verified_rows_without_another_post(tmp_path, monk
     with pytest.raises(SystemExit, match="UnicodeDecodeError"):
         run.run([provider_row("C-1"), b"\xff\n"])
     run.report("incomplete")
-    old_receipt = (run.checkpoint / "C-1.jsonl-row").read_bytes()
+    old_receipt = run.receipt("C-1").read_bytes()
 
     with pytest.raises(SystemExit, match="Used verified checkpoint response"):
         run.run([provider_row("C-2")], resume=True)
@@ -187,7 +198,7 @@ def test_native_resume_replays_verified_rows_without_another_post(tmp_path, monk
     run.run([provider_row("C-2"), provider_row("C-1")], resume=True)
     assert run.report("complete")["run_log"]["batch_id"] == BATCH_ID
     assert [attempt["status"] for attempt in run.state["attempts"]] == ["incomplete", "incomplete", "complete"]
-    assert (run.checkpoint / "C-1.jsonl-row").read_bytes() == old_receipt
+    assert run.receipt("C-1").read_bytes() == old_receipt
     with pytest.raises(SystemExit, match="already has a complete report"):
         run.run(resume=True)
     assert sum(method == "POST" for method, _ in run.calls) == 1
@@ -358,9 +369,125 @@ def test_native_duplicate_response_is_not_replayed_as_verified(tmp_path, monkeyp
     with pytest.raises(SystemExit, match="Duplicate"):
         run.run([provider_row("C-1"), provider_row("C-1"), provider_row("C-2")])
     assert run.report("incomplete")["failed_request_ids"] == ["C-1"]
-    assert load_json(run.checkpoint / "C-1.jsonl-row")["invalidated"] is True
+    assert len(list(run.checkpoint.glob("hold-*.json"))) == 1
 
     with pytest.raises(SystemExit, match="Failed requests: C-1"):
         run.run([provider_row("C-2")], resume=True)
     assert "no result returned" in run.report("incomplete")["work_program"][0]["error"]
     assert sum(method == "POST" for method, _ in run.calls) == 1
+
+
+def test_native_finished_metadata_is_not_refreshed_behind_the_identity_check(tmp_path, monkeypatch):
+    run = NativeBatch(tmp_path, monkeypatch)
+    foreign = {"id": "msgbatch_OTHER", "results_url": f"{BASE_URL}/v1/messages/batches/msgbatch_OTHER/results"}
+    run.run([provider_row("C-1"), provider_row("C-2")], retrieved=foreign)
+    assert run.report("complete")["run_log"]["batch_id"] == BATCH_ID
+    assert run.calls == [
+        ("POST", "/v1/messages/batches"),
+        ("GET", f"/v1/messages/batches/{BATCH_ID}/results"),
+    ]
+
+
+def test_native_resume_refuses_foreign_batch_metadata_before_result_fetch(tmp_path, monkeypatch):
+    run = NativeBatch(tmp_path, monkeypatch)
+    with pytest.raises(SystemExit, match="Failed requests: C-2"):
+        run.run([provider_row("C-1")])
+    original = run.receipt("C-1").read_bytes()
+    n = len(run.calls)
+    foreign = {"id": "msgbatch_OTHER", "results_url": f"{BASE_URL}/v1/messages/batches/msgbatch_OTHER/results"}
+    with pytest.raises(SystemExit, match="batch ID changed"):
+        run.run(resume=True, retrieved=foreign)
+    assert run.calls[n:] == [("GET", f"/v1/messages/batches/{BATCH_ID}")]
+    report = run.report("incomplete")
+    assert report["failed_request_ids"] == ["C-2"]
+    assert report["run_log"]["batch_id"] == BATCH_ID
+    assert run.receipt("C-1").read_bytes() == original
+
+
+@pytest.mark.parametrize("url", [
+    f"{BASE_URL}/v1/messages/batches/msgbatch_OTHER/results",
+    f"https://foreign-fixture.invalid/v1/messages/batches/{BATCH_ID}/results",
+    f"{BASE_URL}/v1/messages/batches/{BATCH_ID}/results?other=1",
+    f"http://uc8-fixture.invalid/v1/messages/batches/{BATCH_ID}/results",
+])
+def test_native_refuses_unbound_results_urls_without_fetching(tmp_path, monkeypatch, url):
+    run = NativeBatch(tmp_path, monkeypatch)
+    with pytest.raises(SystemExit, match="results URL does not identify the known batch"):
+        run.run(created={"results_url": url})
+    assert run.calls == [("POST", "/v1/messages/batches")]
+    assert run.report("incomplete")["run_log"]["batch_id"] == BATCH_ID
+
+
+def test_native_result_redirect_does_not_fetch_the_redirect_target(tmp_path, monkeypatch):
+    run = NativeBatch(tmp_path, monkeypatch)
+    with pytest.raises(SystemExit, match="result retrieval failed"):
+        run.run(redirect="https://foreign-fixture.invalid/results")
+    assert run.calls == [
+        ("POST", "/v1/messages/batches"),
+        ("GET", f"/v1/messages/batches/{BATCH_ID}/results"),
+    ]
+    assert run.report("incomplete")["run_log"]["batch_id"] == BATCH_ID
+
+
+def test_native_immutable_conflict_survives_matching_and_changed_retries(tmp_path, monkeypatch):
+    run = NativeBatch(tmp_path, monkeypatch)
+    first = provider_row("C-1")
+    other = provider_row("C-1", mutate=lambda answer: answer.update(control_objective="Different objective"))
+    with pytest.raises(SystemExit, match="Failed requests: C-2"):
+        run.run([first])
+    original = run.receipt("C-1").read_bytes()
+
+    for replay in (other, other, first):
+        with pytest.raises(SystemExit, match="Conflicting immutable receipts"):
+            run.run([replay, provider_row("C-2")], resume=True)
+        assert run.report("incomplete")["failed_request_ids"] == ["C-1"]
+        assert run.receipt("C-1").read_bytes() == original
+    conflict, = run.checkpoint.glob("conflict-*.json")
+    assert "Different objective" in load_json(conflict)["observed_receipt"]["raw_response"]
+    assert any("Conflicting immutable receipts" in issue for issue in run.state["attempts"][-1]["batch_issues"])
+    assert sum(method == "POST" for method, _ in run.calls) == 1
+
+
+def test_native_distinct_duplicate_receipts_in_the_same_retrieval_are_conflicting(tmp_path, monkeypatch):
+    run = NativeBatch(tmp_path, monkeypatch)
+    first = provider_row("C-1")
+    other = provider_row("C-1", mutate=lambda answer: answer.update(control_objective="Different objective"))
+    with pytest.raises(SystemExit, match="Conflicting immutable receipts"):
+        run.run([first, other, provider_row("C-2")])
+    original = run.receipt("C-1").read_bytes()
+    with pytest.raises(SystemExit, match="Conflicting immutable receipts"):
+        run.run([first, provider_row("C-2")], resume=True)
+    assert run.receipt("C-1").read_bytes() == original
+
+
+def test_native_identical_duplicate_can_recover_only_from_unambiguous_original(tmp_path, monkeypatch):
+    run = NativeBatch(tmp_path, monkeypatch)
+    good = provider_row("C-1")
+    with pytest.raises(SystemExit, match="Duplicate"):
+        run.run([good, good, provider_row("C-2")])
+    original = run.receipt("C-1").read_bytes()
+    run.run([good, provider_row("C-2")], resume=True)
+    assert run.report("complete")["expected_controls"] == 2
+    assert not list(run.checkpoint.glob("hold-*.json"))
+    assert run.receipt("C-1").read_bytes() == original
+
+
+def test_native_case_distinct_request_ids_have_different_durable_filenames(tmp_path, monkeypatch):
+    run = NativeBatch(tmp_path, monkeypatch, make_rcm("C-Alpha", "c-alpha"))
+    with pytest.raises(SystemExit, match="Failed requests: c-alpha"):
+        run.run([provider_row("C-Alpha")])
+    original = run.receipt("C-Alpha").read_bytes()
+    run.run([provider_row("c-alpha"), provider_row("C-Alpha")], resume=True)
+    assert run.report("complete")["expected_controls"] == 2
+    assert run.receipt("C-Alpha").name.casefold() != run.receipt("c-alpha").name.casefold()
+    assert run.receipt("C-Alpha").read_bytes() == original
+    assert load_json(run.receipt("c-alpha"))["custom_id"] == "c-alpha"
+
+
+def test_native_duplicate_jsonl_envelope_fields_are_not_silently_accepted(tmp_path, monkeypatch):
+    run = NativeBatch(tmp_path, monkeypatch)
+    ambiguous = (json.dumps(provider_row("C-2"))[:-1] + ', "custom_id": "C-2"}\n').encode()
+    with pytest.raises(SystemExit, match="ambiguous or invalid JSON values"):
+        run.run([provider_row("C-1"), ambiguous])
+    assert run.report("incomplete")["failed_request_ids"] == ["C-2"]
+    assert run.receipt("C-1").is_file()

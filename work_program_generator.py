@@ -22,7 +22,6 @@ from copy import deepcopy
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import anthropic
 import httpx
@@ -33,6 +32,8 @@ from openpyxl.utils import get_column_letter
 
 import contracts
 from batch_state import BatchCheckpoint, valid_batch_id
+from provider_batches import AnthropicBatches, BatchProtocolError
+from publication import Publication, artifact_paths
 
 # ---------------------------------------------------------------------------
 # Environment
@@ -50,13 +51,16 @@ client = None
 
 def provider_batches():
     if client is not None:
-        return client.messages.batches
+        return AnthropicBatches(client)
     load_dotenv()
     key = os.environ.get("ANTHROPIC_API_KEY")
     if not key:
         raise ValueError("ANTHROPIC_API_KEY is required for provider runs. Use --demo for an offline run.")
     # An ambiguous submission must not silently start a second paid batch.
-    return anthropic.Anthropic(api_key=key, max_retries=0, timeout=60).messages.batches
+    return AnthropicBatches(anthropic.Anthropic(
+        api_key=key, max_retries=0, timeout=60,
+        http_client=anthropic.DefaultHttpxClient(follow_redirects=False),
+    ))
 
 # ---------------------------------------------------------------------------
 # System prompt (mirrors prompts/audit-use-cases/work-program-agent.md)
@@ -190,21 +194,26 @@ def build_user_prompt(control: dict, auditors: list[dict], scope_period: str | N
 # Claude API call — batch mode
 # ---------------------------------------------------------------------------
 
+def provider_field(record, field):
+    return record.get(field) if isinstance(record, dict) else getattr(record, field, None)
+
+
 def _answer_text(message) -> str | None:
     """The text of a model answer, or None when it has no text block.
 
     Newer models can put a thinking block before the text, so ``content[0]`` is not always the answer. An answer
     without any text block becomes an error entry for that control instead of crashing the whole run.
     """
-    content = getattr(message, "content", None)
+    content = provider_field(message, "content")
     if not isinstance(content, list):
         raise ValueError("successful batch response has no message content list")
     parts = []
     for block in content:
-        if getattr(block, "type", None) == "text":
-            if not isinstance(getattr(block, "text", None), str):
+        if provider_field(block, "type") == "text":
+            body = provider_field(block, "text")
+            if not isinstance(body, str):
                 raise ValueError("successful batch response has a malformed text block")
-            parts.append(block.text)
+            parts.append(body)
     return "".join(parts) if parts else None
 
 
@@ -249,13 +258,15 @@ def call_claude_batch(
             },
         })
 
-    retained = {}
+    originals = {}
     if checkpoint is not None:
-        signature = hashlib.sha256(json.dumps(batch_requests, sort_keys=True).encode()).hexdigest()
+        payload = {"provider": batches.source, "requests": batch_requests}
+        signature = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
         checkpoint.prepare(signature, input_provenance)
-        retained = checkpoint.read_receipts(set(by_request))
+        originals = checkpoint.read_receipts(by_request)
     results: dict[str, dict | Exception] = {}
     seen = set()
+    verified = set()
     phase = "submission"
     deadline = time.monotonic() + 120 * 60
     try:
@@ -281,10 +292,10 @@ def call_claude_batch(
             time.sleep(10)
             batch = batches.retrieve(batch_id)
         phase = "result retrieval"
-        stream = batches.results(batch_id)
+        stream = batches.results(batch, batch_id)
         try:
             for response in stream:
-                custom_id = getattr(response, "custom_id", None)
+                custom_id = provider_field(response, "custom_id")
                 if not valid_batch_id(custom_id) or len(custom_id) > 64:
                     run_log["batch_issues"].append("Malformed batch row: missing or invalid response ID.")
                     continue
@@ -292,18 +303,20 @@ def call_claude_batch(
                 run_log["responses"].append(response_entry)
                 if custom_id not in by_request:
                     run_log["batch_issues"].append(f"Unexpected batch response ID {custom_id!r}.")
-                elif custom_id in seen:
+                    continue
+                if checkpoint is not None and isinstance(outcome, dict):
+                    outcome = verify_receipt(checkpoint, by_request[custom_id], outcome, response_entry, originals)
+                if custom_id in seen:
                     issue = f"Duplicate batch response ID {custom_id!r}."
                     run_log["batch_issues"].append(issue)
-                    results[custom_id] = ValueError(issue)
-                    if checkpoint is not None:
-                        checkpoint.invalidate_receipt(custom_id)
-                else:
-                    results[custom_id] = outcome
-                    if checkpoint is not None and isinstance(outcome, dict):
-                        persist_verified_receipt(checkpoint, by_request[custom_id], outcome, response_entry, retained, results)
-                    elif checkpoint is not None and custom_id in retained:
-                        checkpoint.invalidate_receipt(custom_id)
+                    outcome = ValueError(issue)
+                if checkpoint is not None:
+                    if isinstance(outcome, dict):
+                        verified.add(custom_id)
+                    elif custom_id in originals:
+                        checkpoint.hold_receipt(custom_id)
+                        verified.discard(custom_id)
+                results[custom_id] = outcome
                 seen.add(custom_id)
         finally:
             close = getattr(stream, "close", None)
@@ -312,15 +325,21 @@ def call_claude_batch(
     except (anthropic.AnthropicError, httpx.HTTPError, TimeoutError, UnicodeError, json.JSONDecodeError, BatchProtocolError) as exc:
         # Report only safe diagnostics. Provider error bodies can include engagement data.
         code = f"{type(exc).__name__}: {exc}" if isinstance(exc, BatchProtocolError) else type(exc).__name__
-        if type(exc) is anthropic.AnthropicError and str(exc).startswith("No `results_url` for the given batch;"):
-            code = "AnthropicError: finished batch has no results URL"
         run_log["batch_issues"].append(f"Batch {phase} failed ({code}). Check its provider status before retrying.")
-    for custom_id, receipt in retained.items():
-        if custom_id in seen:
-            continue
-        results[custom_id] = _parse_raw_json(receipt["raw_response"])
-        run_log["responses"].append(dict(receipt, retained_from_checkpoint=True))
-        run_log["batch_issues"].append(f"Used verified checkpoint response for {custom_id!r}; absent from this retrieval.")
+    if checkpoint is not None:
+        if not run_log["batch_issues"]:
+            for custom_id in verified:
+                checkpoint.release_receipt(custom_id)
+        for custom_id in sorted(checkpoint.conflicts):
+            issue = f"Conflicting immutable receipts for {custom_id!r}; preserve the checkpoint and reconcile with the provider."
+            run_log["batch_issues"].append(issue)
+            results[custom_id] = ValueError(issue)
+        for custom_id, receipt in originals.items():
+            if custom_id in seen or custom_id in checkpoint.conflicts or custom_id in checkpoint.held:
+                continue
+            results[custom_id] = _parse_raw_json(receipt["raw_response"])
+            run_log["responses"].append(dict(receipt, retained_from_checkpoint=True))
+            run_log["batch_issues"].append(f"Used verified checkpoint response for {custom_id!r}; absent from this retrieval.")
     totals = run_log["token_totals"]
     for response in run_log["responses"]:
         for token_type in ("input_tokens", "output_tokens"):
@@ -328,10 +347,6 @@ def call_claude_batch(
     totals["total_tokens"] = totals["input_tokens"] + totals["output_tokens"]
     run_log["run_finished_at"] = datetime.now().isoformat()
     return results, run_log
-
-
-class BatchProtocolError(Exception):
-    """A provider envelope cannot be safely associated with the known batch."""
 
 
 def batch_status(batch, expected_id):
@@ -343,23 +358,26 @@ def batch_status(batch, expected_id):
     return status
 
 
-def persist_verified_receipt(checkpoint, control, answer, entry, retained, results):
+def verify_receipt(checkpoint, control, answer, entry, originals):
     custom_id = entry["custom_id"]
-    if custom_id in retained and entry != retained[custom_id]:
-        results[custom_id] = ValueError("provider receipt changed since the verified checkpoint")
-        checkpoint.invalidate_receipt(custom_id)
-        return
     try:
         validated_entry(answer, control)
-    except ValueError:
-        return  # The normal result validator records the per-occurrence error.
-    if custom_id not in retained:
+    except ValueError as exc:
+        return exc
+    original = originals.get(custom_id)
+    if original is None:
         checkpoint.save_receipt(entry)
+        originals[custom_id] = entry
+    elif entry != original:
+        checkpoint.record_conflict(original, entry)
+    if custom_id in checkpoint.conflicts:
+        return ValueError("provider returned conflicting immutable receipts")
+    return answer
 
 
 def parse_batch_response(response, custom_id):
-    result = getattr(response, "result", None)
-    result_type = getattr(result, "type", None)
+    result = provider_field(response, "result")
+    result_type = provider_field(result, "type")
     entry = {
         "custom_id": custom_id, "status": "malformed", "raw_response": None,
         "input_tokens": None, "output_tokens": None,
@@ -370,7 +388,7 @@ def parse_batch_response(response, custom_id):
             raise ValueError(f"Batch result {result_type}")
         if result_type != "succeeded":
             raise ValueError("batch response has an invalid result type")
-        message = getattr(result, "message", None)
+        message = provider_field(result, "message")
         raw = _answer_text(message)
         if raw is not None:
             try:
@@ -378,13 +396,13 @@ def parse_batch_response(response, custom_id):
             except UnicodeError as exc:
                 raise ValueError("successful batch response contains invalid Unicode text") from exc
         entry["raw_response"] = raw
-        usage = getattr(message, "usage", None)
+        usage = provider_field(message, "usage")
         for token_type in ("input_tokens", "output_tokens"):
-            count = getattr(usage, token_type, None)
+            count = provider_field(usage, token_type)
             if type(count) is not int or count < 0:
                 raise ValueError(f"successful batch response has invalid {token_type}")
             entry[token_type] = count
-        stop_reason = getattr(message, "stop_reason", None)
+        stop_reason = provider_field(message, "stop_reason")
         entry["status"] = "succeeded"
         if raw is None:
             raise ValueError(f"the model's answer has no text block (stop_reason {stop_reason!r})")
@@ -688,6 +706,8 @@ def to_markdown(work_program: list[dict], resource_alert: dict, run: dict | None
             f"Digest basis: `{provenance['digest_basis']}`",
             "",
         ]
+    if generation := run.get("publication_generation"):
+        lines += [f"Publication generation: `{generation}`", ""]
     if batch_id := run.get("run_log", {}).get("batch_id"):
         lines += [f"Provider batch ID: `{batch_id}`", ""]
 
@@ -916,6 +936,7 @@ def to_excel(work_program: list[dict], resource_alert: dict, output_path: Path, 
         ("Expected controls", len(work_program)),
         ("Failed request IDs", ", ".join(failed) or "None"),
         ("Provider batch ID", run.get("run_log", {}).get("batch_id")),
+        ("Publication generation", run.get("publication_generation")),
         ("RCM SHA-256", run.get("input_provenance", {}).get("rcm_sha256")),
         ("Resource directory SHA-256", run.get("input_provenance", {}).get("resources_sha256")),
         ("Digest basis", run.get("input_provenance", {}).get("digest_basis")),
@@ -1167,19 +1188,16 @@ def generate_work_program(
 
 
 def output_paths(output: Path, inputs: tuple[Path, ...]) -> dict[str, Path]:
-    if output.suffix != ".json":
-        raise ValueError("--output must use a .json filename")
-    paths = {
-        "json": output, "markdown": output.with_suffix(".md"), "excel": output.with_suffix(".xlsx"),
-        "log": output.with_name(output.stem + "_log.json"),
-    }
-    for path in paths.values():
-        if path.is_symlink() or any(
+    paths = artifact_paths(output)
+    publication = Publication(paths)
+    for kind, path in paths.items():
+        if (path.is_symlink() and not publication.owns_alias(path, kind)) or any(
             path.resolve() == source.resolve() or (path.exists() and path.samefile(source)) for source in inputs
         ):
             raise ValueError(f"Output path would overwrite an input or a symlink: {path}")
         if path.exists() and not path.is_file():
             raise ValueError(f"Output path is not a file: {path}")
+    publication.validate_layout(inputs)
     return paths
 
 
@@ -1195,36 +1213,23 @@ def checkpoint_directory(output: Path, protected: tuple[Path, ...]) -> Path:
     return directory
 
 
-def write_outputs(result: dict, paths: dict[str, Path]) -> None:
-    """Prepare all artifacts first, publishing the canonical JSON last."""
+def write_outputs(result: dict, paths: dict[str, Path]) -> str:
+    """Publish one fully rendered generation through the public artifact names."""
     entries, resources = result["work_program"], result["resource_alert"]
-    with TemporaryDirectory(prefix=".uc8-stage-", dir=paths["json"].parent) as folder:
-        staged = {kind: Path(folder) / path.name for kind, path in paths.items()}
-        staged["json"].write_text(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
-        staged["markdown"].write_text(to_markdown(entries, resources, result), encoding="utf-8")
-        to_excel(entries, resources, staged["excel"], result)
-        staged["log"].write_text(json.dumps(result["run_log"], indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
-        previous = Path(folder) / "previous"
-        previous.mkdir()
-        for kind, destination in paths.items():
-            staged[kind].chmod(0o600)
-            if destination.exists():
-                (previous / destination.name).hardlink_to(destination)
-        published = []
-        try:
-            for kind in ("markdown", "excel", "log", "json"):
-                staged[kind].replace(paths[kind])
-                published.append(paths[kind])
-        except OSError:
-            for destination in reversed(published):
-                backup = previous / destination.name
-                if backup.exists():
-                    backup.replace(destination)
-                else:
-                    destination.unlink()
-            raise
+
+    def render(staged, generation):
+        trace = dict(result["run_log"], publication_generation=generation)
+        report = dict(result, run_log=trace, publication_generation=generation)
+        contracts.validate_work_program(report)
+        staged["json"].write_text(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+        staged["markdown"].write_text(to_markdown(entries, resources, report), encoding="utf-8")
+        to_excel(entries, resources, staged["excel"], report)
+        staged["log"].write_text(json.dumps(trace, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+
+    generation = Publication(paths).publish(render)
     for destination in paths.values():
         print(f"Written: {destination}")
+    return generation
 
 
 def main() -> None:
@@ -1234,7 +1239,20 @@ def main() -> None:
     parser.add_argument("--output", default="outputs/work_program.json", help="Output path for the work program JSON")
     parser.add_argument("--demo", action="store_true", help="Use the bundled synthetic inputs and answers without an API")
     parser.add_argument("--resume", action="store_true", help="Retrieve the known provider batch for this output and inputs")
+    parser.add_argument("--verify-publication", action="store_true", help="Verify and print the pinned paths of a published set")
     args = parser.parse_args()
+    if args.verify_publication:
+        if args.demo or args.resume or args.rcm or args.resources:
+            parser.error("--verify-publication uses only --output")
+        try:
+            pinned = Publication(artifact_paths(Path(args.output))).verified_paths()
+            report = contracts.strict_json(pinned["json"].read_bytes())
+            print(json.dumps({"run_status": report["run_status"], "artifacts": {
+                kind: str(path.resolve()) for kind, path in pinned.items()
+            }}, indent=2))
+        except (OSError, ValueError) as exc:
+            sys.exit(f"ERROR: {exc}")
+        return
     if args.demo and args.resume:
         parser.error("--resume is for provider batches")
     if args.demo and (args.rcm or args.resources):
@@ -1275,9 +1293,9 @@ def main() -> None:
                 input_provenance=contracts.fingerprints(rcm_bytes, resources_bytes, "file_bytes"),
                 checkpoint=checkpoint,
             )
-            write_outputs(result, paths)
+            generation = write_outputs(result, paths)
             if checkpoint is not None:
-                checkpoint.finish(result)
+                checkpoint.finish(result, generation)
         finally:
             lock.rmdir()
     except (OSError, ValueError) as exc:
