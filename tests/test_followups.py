@@ -63,8 +63,21 @@ def model_entry(control_id, methodology="Re-performance"):
 
 def stub_batch(monkeypatch, results):
     """Replace the only function that talks to the API. ``results`` maps control_id -> dict | Exception | None."""
-    run_log = {"requests": [], "responses": [], "system_prompt": "stub", "token_totals": {}}
-    monkeypatch.setattr(wpg, "call_claude_batch", lambda controls, auditors: (results, run_log))
+    def fake(controls, auditors, **kwargs):
+        run_log = wpg.batch_log("provider")
+        run_log["batch_id"] = "batch_synthetic_stub"
+        run_log["requests"] = [
+            {"custom_id": wpg.request_id(control), "user_prompt": wpg.build_user_prompt(control, auditors)}
+            for control in controls
+        ]
+        run_log["responses"] = [
+            {"custom_id": request, "status": "succeeded", "raw_response": json.dumps(result),
+             "input_tokens": 0, "output_tokens": 0}
+            for request, result in results.items() if isinstance(result, dict)
+        ]
+        return results, run_log
+
+    monkeypatch.setattr(wpg, "call_claude_batch", fake)
 
 
 # --- CO-2.2: INQUIRY_ONLY for High or Key significance ------------------------------------------------------------

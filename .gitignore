@@ -17,6 +17,7 @@ build/
 outputs/
 .uc8-run.lock/
 .uc8-stage-*/
+.*.uc8-batch/
 test-results.xml
 
 # OS-bestanden

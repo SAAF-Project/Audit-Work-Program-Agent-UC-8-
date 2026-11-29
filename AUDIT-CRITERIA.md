@@ -15,7 +15,7 @@ Criteria added on 2026-11-18 (see section 3) come from a separate draft of this 
 
 ## 1. What the agent does
 
-UC8 (Audit Work Program Agent) transforms a Risk & Control Matrix — the hierarchical JSON an upstream UC7 (RCM Builder) agent produces — into an engagement planning draft mapped to GIAS 13.5 (resources) and GIAS 13.6 (tasks, methodologies, auditor assignments). For every control in the RCM it generates a control objective, a Test of Design step, one or more Tests of Effectiveness (population, sampling approach, methodology, CAAT opportunity where relevant), six independently-evaluated sufficiency QA flags, and an auditor assignment drawn from a resource directory of skills and available hours. Output is written as JSON, Markdown, and an Excel workbook (work program + resource summary), plus a full run log (prompts, raw responses, token usage) for traceability.
+UC8 (Audit Work Program Agent) transforms a Risk & Control Matrix — the hierarchical JSON an upstream UC7 (RCM Builder) agent produces — into an engagement planning draft mapped to GIAS 13.5 (resources) and GIAS 13.6 (tasks, methodologies, auditor assignments). For every control in the RCM it generates a control objective, a Test of Design step, one or more Tests of Effectiveness (population, sampling approach, methodology, CAAT opportunity where relevant), six independently evaluated sufficiency QA flags, and an auditor assignment drawn from a resource directory of skills and available hours. Output is written as JSON, Markdown, and an Excel workbook (work program + resource summary), plus a full run log (prompts, raw responses, token usage) for traceability.
 
 ## 2. Control objectives & framework mapping (≥3)
 
@@ -86,7 +86,7 @@ Every row is a criterion with an ID and one tag, as in section 3. The last colum
 | M-2 | [code] | ✓ A `sufficiency_flags` list on every control (possibly empty), reflecting all six checks independently evaluated | CO-3.7 |
 | M-3 | [code] | ✓ `estimated_hours`, `skill_required`, and `assigned_to` on every Test of Design and Test of Effectiveness step | CO-1.1, CO-1.5 |
 | M-4 | [code] | ✓ A resource summary listing every auditor from the resource directory, flagged `OK`/`OVERRUN` against their `available_hours` | CO-1.2, CO-1.3 |
-| M-5 | [code] | ✓ `control_id` values that a downstream finding (`outputs/schemas/finding-schema.json`) can key back to via `control_objective` | — |
+| M-5 | [code] | ✓ `control_id` values that a downstream finding (`outputs/schemas/finding-schema.json`) can key back to via `control_objective`. When two risks use the same control ID, the risk or request ID identifies the occurrence. | — |
 
 | # | Tag | The agent must NEVER | Section 3 |
 |---|---|---|---|
@@ -120,10 +120,10 @@ These checks use authored answers or a fake batch client. They exercise the cons
 
 | Criteria | Evidence in this revision |
 |---|---|
-| CO-1.1–CO-1.5, M-3, M-4 | Schema checks reject bad hours and missing skills. Synthetic assignments share capacity across skills, reject substring matching, show unmatched steps, and report the intended overrun and standby auditor. |
+| CO-1.1–CO-1.5, M-3, M-4 | Schema checks reject bad hours and missing skills. Synthetic assignments share capacity across skills, reject substring matching, show unmatched steps, and report the intended overrun and standby auditor. Equal fractional assigned and available hours stay OK. |
 | CO-2.1, CO-2.2, CO-2.4, CO-3.1 | Invalid tests and invalid sampled populations cannot become planning entries. Fixture tests check the Key inquiry-only case under medium risk, and a missing evidence source on a design step. |
-| CO-4.1, CO-4.2, CO-4.4, CO-4.6, CO-4.8, M-5 | Synthetic regression tests retain source values, bind requests and responses, reject structured pre-fieldwork results, verify exact source digests and resolve each control through its RCM path. The downstream join is a test fixture. |
-| N-8, N-9, N-10 | Tests cover input immutability, artifact collisions, spreadsheet text cells, and incomplete generation across JSON, Markdown, Excel and the log. Batch cases cover missing, duplicate, unexpected, canceled, expired and truncated responses plus interrupted retrieval. |
+| CO-4.1, CO-4.2, CO-4.4, CO-4.6, CO-4.8, M-5 | Synthetic regression tests retain source values, bind requests and responses, reject structured pre-fieldwork results, verify exact source digests and resolve each control through its RCM path. Distinct request IDs keep shared controls tied to the correct risks. Missing objectives for described controls fail M-1. The downstream join is a test fixture. |
+| N-8, N-9, N-10 | Tests cover input immutability, artifact collisions, spreadsheet text cells, and incomplete generation across JSON, Markdown, Excel and the log. Batch cases cover missing, duplicate, unexpected, canceled, expired and truncated responses plus interrupted retrieval. Native SDK tests with local HTTP responses cover a missing result URL, malformed success, invalid UTF-8 and an unknown submission outcome. They verify resume makes only GET requests and retains verified rows. Semantic validation rejects missing or mismatched trace records and counts. |
 
 ### Historical validation
 
@@ -155,4 +155,4 @@ Next step per the plan's own §10: review by someone with GIAS 13.5/13.6 experti
 
 ## 7. Observability
 
-Generated runs retain a local trace beside the outputs and in the main JSON. It includes input digests, the batch ID when known, exact prompts and returned text, response status, token usage and generation issues. The demo trace is marked synthetic. The local files can contain engagement data. The input digests identify the source files, and the output trace itself is unsigned. No external monitoring or automated trace retention is configured. Keep run artifacts out of Git and follow the engagement’s retention policy.
+Generated runs retain a local trace beside the outputs and in the main JSON. It includes input digests, the batch ID when known, exact prompts and returned text, response status, token usage and generation issues. The demo trace is marked synthetic. The provider checkpoint retains the batch before reading results and verified responses across interrupted runs. The local files can contain engagement data. The input digests identify the source files, and the output trace itself is unsigned. No external monitoring or automated trace retention is configured. Keep run artifacts out of Git and follow the engagement’s retention policy.

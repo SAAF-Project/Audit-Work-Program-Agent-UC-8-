@@ -102,11 +102,13 @@ def test_bad_rcm_is_rejected_before_batch(rcm, match):
         wpg.generate_work_program(rcm, AUDITORS)
 
 
-def test_repeated_control_in_different_risks_is_rejected():
+def test_repeated_control_in_different_risks_gets_distinct_request_ids():
     data = make_rcm("C-1")
     data["risks"].append(dict(data["risks"][0], risk_id="R-2"))
-    with pytest.raises(ValueError, match=r"risks/1.*duplicate control ID"):
-        wpg.generate_work_program(data, AUDITORS)
+    contracts.validate_inputs(data, AUDITORS)
+    controls = wpg.flatten_rcm(data)
+    assert [control["control_id"] for control in controls] == ["C-1", "C-1"]
+    assert len({wpg.request_id(control) for control in controls}) == 2
 
 
 def test_it_assessment_must_refer_to_its_own_control():

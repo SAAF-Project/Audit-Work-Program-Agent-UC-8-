@@ -11,13 +11,16 @@ Usage:
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import sys
 import time
+from collections import Counter
 from copy import deepcopy
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -29,6 +32,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 import contracts
+from batch_state import BatchCheckpoint, valid_batch_id
 
 # ---------------------------------------------------------------------------
 # Environment
@@ -192,7 +196,15 @@ def _answer_text(message) -> str | None:
     Newer models can put a thinking block before the text, so ``content[0]`` is not always the answer. An answer
     without any text block becomes an error entry for that control instead of crashing the whole run.
     """
-    parts = [block.text for block in message.content if getattr(block, "type", None) == "text"]
+    content = getattr(message, "content", None)
+    if not isinstance(content, list):
+        raise ValueError("successful batch response has no message content list")
+    parts = []
+    for block in content:
+        if getattr(block, "type", None) == "text":
+            if not isinstance(getattr(block, "text", None), str):
+                raise ValueError("successful batch response has a malformed text block")
+            parts.append(block.text)
     return "".join(parts) if parts else None
 
 
@@ -218,96 +230,169 @@ def batch_log(mode: str) -> dict:
 
 
 def call_claude_batch(
-    controls: list[dict], auditors: list[dict]
+    controls: list[dict], auditors: list[dict], *,
+    checkpoint: BatchCheckpoint | None = None, input_provenance: dict | None = None,
 ) -> tuple[dict[str, dict | Exception], dict]:
-    """Submit one batch and account for every response, including anomalous IDs."""
+    """Submit once or retrieve a known batch, reconciling every streamed occurrence."""
     batches = provider_batches()
     run_log = batch_log("provider")
     batch_requests = []
-    for control in controls:
-        control_id = control["control_id"]
+    by_request = {request_id(control): control for control in controls}
+    for custom_id, control in by_request.items():
         user_prompt = build_user_prompt(control, auditors)
-        run_log["requests"].append({"custom_id": control_id, "user_prompt": user_prompt})
+        run_log["requests"].append({"custom_id": custom_id, "user_prompt": user_prompt})
         batch_requests.append({
-            "custom_id": control_id,
+            "custom_id": custom_id,
             "params": {
-                "model": MODEL,
-                "max_tokens": MAX_TOKENS,
-                "system": SYSTEM_PROMPT,
+                "model": MODEL, "max_tokens": MAX_TOKENS, "system": SYSTEM_PROMPT,
                 "messages": [{"role": "user", "content": user_prompt}],
             },
         })
 
-    expected = {control["control_id"] for control in controls}
-    seen = set()
+    retained = {}
+    if checkpoint is not None:
+        signature = hashlib.sha256(json.dumps(batch_requests, sort_keys=True).encode()).hexdigest()
+        checkpoint.prepare(signature, input_provenance)
+        retained = checkpoint.read_receipts(set(by_request))
     results: dict[str, dict | Exception] = {}
+    seen = set()
     phase = "submission"
     deadline = time.monotonic() + 120 * 60
-    print(f"  Submitting batch ({len(batch_requests)} requests)...")
     try:
-        batch = batches.create(requests=batch_requests)
-        run_log["batch_id"] = batch.id
-        print(f"  Batch ID: {batch.id}")
+        if checkpoint is not None and checkpoint.resume:
+            phase = "known batch retrieval"
+            batch_id = checkpoint.batch_id
+            run_log["batch_id"] = batch_id
+            batch = batches.retrieve(batch_id)
+        else:
+            print(f"  Submitting batch ({len(batch_requests)} requests)...")
+            batch = batches.create(requests=batch_requests)
+            batch_id = getattr(batch, "id", None)
+            if not valid_batch_id(batch_id):
+                raise BatchProtocolError("submission response did not contain a usable batch ID")
+            run_log["batch_id"] = batch_id
+            print(f"  Batch ID: {batch_id}", flush=True)
+            if checkpoint is not None:
+                checkpoint.bind(batch_id)
         phase = "polling"
-        while batch.processing_status != "ended":
+        while batch_status(batch, batch_id) != "ended":
             if time.monotonic() + 10 >= deadline:
                 raise TimeoutError("local polling window elapsed")
             time.sleep(10)
-            batch = batches.retrieve(batch.id)
+            batch = batches.retrieve(batch_id)
         phase = "result retrieval"
-        for response in batches.results(batch.id):
-            response_id = response.custom_id
-            outcome, response_entry = parse_batch_response(response)
-            run_log["responses"].append(response_entry)
-            totals = run_log["token_totals"]
-            for token_type in ("input_tokens", "output_tokens"):
-                totals[token_type] += response_entry[token_type] or 0
-            if response_id not in expected:
-                run_log["batch_issues"].append(f"Unexpected batch response ID {response_id!r}.")
-            elif response_id in seen:
-                issue = f"Duplicate batch response ID {response_id!r}."
-                run_log["batch_issues"].append(issue)
-                results[response_id] = ValueError(issue)
-            else:
-                results[response_id] = outcome
-            seen.add(response_id)
-    except (anthropic.APIError, httpx.HTTPError, TimeoutError, json.JSONDecodeError) as exc:
-        # The request may have reached the provider. Keep its ID when available.
-        run_log["batch_issues"].append(
-            f"Batch {phase} failed ({type(exc).__name__}). Check its provider status before retrying."
-        )
+        stream = batches.results(batch_id)
+        try:
+            for response in stream:
+                custom_id = getattr(response, "custom_id", None)
+                if not valid_batch_id(custom_id) or len(custom_id) > 64:
+                    run_log["batch_issues"].append("Malformed batch row: missing or invalid response ID.")
+                    continue
+                outcome, response_entry = parse_batch_response(response, custom_id)
+                run_log["responses"].append(response_entry)
+                if custom_id not in by_request:
+                    run_log["batch_issues"].append(f"Unexpected batch response ID {custom_id!r}.")
+                elif custom_id in seen:
+                    issue = f"Duplicate batch response ID {custom_id!r}."
+                    run_log["batch_issues"].append(issue)
+                    results[custom_id] = ValueError(issue)
+                    if checkpoint is not None:
+                        checkpoint.invalidate_receipt(custom_id)
+                else:
+                    results[custom_id] = outcome
+                    if checkpoint is not None and isinstance(outcome, dict):
+                        persist_verified_receipt(checkpoint, by_request[custom_id], outcome, response_entry, retained, results)
+                    elif checkpoint is not None and custom_id in retained:
+                        checkpoint.invalidate_receipt(custom_id)
+                seen.add(custom_id)
+        finally:
+            close = getattr(stream, "close", None)
+            if close is not None:
+                close()
+    except (anthropic.AnthropicError, httpx.HTTPError, TimeoutError, UnicodeError, json.JSONDecodeError, BatchProtocolError) as exc:
+        # Report only safe diagnostics. Provider error bodies can include engagement data.
+        code = f"{type(exc).__name__}: {exc}" if isinstance(exc, BatchProtocolError) else type(exc).__name__
+        if type(exc) is anthropic.AnthropicError and str(exc).startswith("No `results_url` for the given batch;"):
+            code = "AnthropicError: finished batch has no results URL"
+        run_log["batch_issues"].append(f"Batch {phase} failed ({code}). Check its provider status before retrying.")
+    for custom_id, receipt in retained.items():
+        if custom_id in seen:
+            continue
+        results[custom_id] = _parse_raw_json(receipt["raw_response"])
+        run_log["responses"].append(dict(receipt, retained_from_checkpoint=True))
+        run_log["batch_issues"].append(f"Used verified checkpoint response for {custom_id!r}; absent from this retrieval.")
     totals = run_log["token_totals"]
+    for response in run_log["responses"]:
+        for token_type in ("input_tokens", "output_tokens"):
+            totals[token_type] += response[token_type] or 0
     totals["total_tokens"] = totals["input_tokens"] + totals["output_tokens"]
     run_log["run_finished_at"] = datetime.now().isoformat()
     return results, run_log
 
 
-def parse_batch_response(response):
-    result = response.result
-    entry = {
-        "custom_id": response.custom_id,
-        "status": result.type,
-        "raw_response": None,
-        "input_tokens": None,
-        "output_tokens": None,
-    }
-    if result.type != "succeeded":
-        # Canceled and expired provider results carry a type without an error object.
-        detail = getattr(result, "error", None)
-        message = f"Batch result {result.type}: {detail}" if detail else f"Batch result {result.type}"
-        entry["error"] = message
-        return ValueError(message), entry
+class BatchProtocolError(Exception):
+    """A provider envelope cannot be safely associated with the known batch."""
 
-    message = result.message
-    raw = _answer_text(message)
-    entry.update(raw_response=raw, input_tokens=message.usage.input_tokens, output_tokens=message.usage.output_tokens)
-    if raw is None:
-        return ValueError(f"the model's answer has no text block (stop_reason {message.stop_reason!r})"), entry
-    if message.stop_reason != "end_turn":
-        return ValueError(f"the model stopped early (stop_reason {message.stop_reason!r})"), entry
+
+def batch_status(batch, expected_id):
+    if getattr(batch, "id", None) != expected_id:
+        raise BatchProtocolError("provider batch ID changed during retrieval")
+    status = getattr(batch, "processing_status", None)
+    if status not in ("in_progress", "canceling", "ended"):
+        raise BatchProtocolError("provider batch has an invalid processing status")
+    return status
+
+
+def persist_verified_receipt(checkpoint, control, answer, entry, retained, results):
+    custom_id = entry["custom_id"]
+    if custom_id in retained and entry != retained[custom_id]:
+        results[custom_id] = ValueError("provider receipt changed since the verified checkpoint")
+        checkpoint.invalidate_receipt(custom_id)
+        return
     try:
+        validated_entry(answer, control)
+    except ValueError:
+        return  # The normal result validator records the per-occurrence error.
+    if custom_id not in retained:
+        checkpoint.save_receipt(entry)
+
+
+def parse_batch_response(response, custom_id):
+    result = getattr(response, "result", None)
+    result_type = getattr(result, "type", None)
+    entry = {
+        "custom_id": custom_id, "status": "malformed", "raw_response": None,
+        "input_tokens": None, "output_tokens": None,
+    }
+    try:
+        if result_type in ("errored", "canceled", "expired"):
+            entry["status"] = result_type
+            raise ValueError(f"Batch result {result_type}")
+        if result_type != "succeeded":
+            raise ValueError("batch response has an invalid result type")
+        message = getattr(result, "message", None)
+        raw = _answer_text(message)
+        if raw is not None:
+            try:
+                raw.encode("utf-8")
+            except UnicodeError as exc:
+                raise ValueError("successful batch response contains invalid Unicode text") from exc
+        entry["raw_response"] = raw
+        usage = getattr(message, "usage", None)
+        for token_type in ("input_tokens", "output_tokens"):
+            count = getattr(usage, token_type, None)
+            if type(count) is not int or count < 0:
+                raise ValueError(f"successful batch response has invalid {token_type}")
+            entry[token_type] = count
+        stop_reason = getattr(message, "stop_reason", None)
+        entry["status"] = "succeeded"
+        if raw is None:
+            raise ValueError(f"the model's answer has no text block (stop_reason {stop_reason!r})")
+        if stop_reason != "end_turn":
+            raise ValueError(f"the model stopped early (stop_reason {stop_reason!r})")
         return _parse_raw_json(raw), entry
     except ValueError as exc:
+        entry["error"] = str(exc)
         return exc, entry
 
 
@@ -465,7 +550,7 @@ def distribute_assignments(work_program: list[dict], auditors: list[dict]) -> No
     available_hours. Each step is assigned to the auditor with the matching skill
     and most remaining capacity across all skills. Mutates assigned_to in-place.
     """
-    remaining = {auditor["name"]: auditor["available_hours"] for auditor in auditors}
+    remaining = {auditor["name"]: Decimal(str(auditor["available_hours"])) for auditor in auditors}
     skills_by_name = {
         auditor["name"]: {skill.strip().casefold() for skill in auditor["skills"]}
         for auditor in auditors
@@ -479,7 +564,7 @@ def distribute_assignments(work_program: list[dict], auditors: list[dict]) -> No
             chosen = max(matching, key=remaining.__getitem__, default=None)
             step["assigned_to"] = chosen
             if chosen is not None:
-                remaining[chosen] -= step["estimated_hours"]
+                remaining[chosen] -= Decimal(str(step["estimated_hours"]))
 
 
 # ---------------------------------------------------------------------------
@@ -528,52 +613,40 @@ def check_assignment_independence(work_program: list[dict]) -> None:
 # Resource totals and alerts (GIAS 13.5)
 # ---------------------------------------------------------------------------
 
-def calculate_hours(entry: dict) -> dict[str, float]:
-    """Return {auditor_name: hours} for one work program entry."""
-    totals: dict[str, float] = {}
-
-    tod = entry.get("test_of_design", {})
-    if tod.get("assigned_to"):
-        name = tod["assigned_to"]
-        totals[name] = totals.get(name, 0) + (tod.get("estimated_hours") or 0)
-
-    for step in entry.get("tests_of_effectiveness", []):
-        if step.get("assigned_to"):
-            name = step["assigned_to"]
-            totals[name] = totals.get(name, 0) + (step.get("estimated_hours") or 0)
-
+def calculate_hours(entry: dict) -> dict[str, Decimal]:
+    """Return exact decimal totals for the assigned steps in one entry."""
+    if "error" in entry:
+        return {}
+    totals: dict[str, Decimal] = {}
+    for step in [entry["test_of_design"], *entry["tests_of_effectiveness"]]:
+        name = step["assigned_to"]
+        if name is not None:
+            totals[name] = totals.get(name, Decimal(0)) + Decimal(str(step["estimated_hours"]))
     return totals
 
 
-def check_resource_totals(
-    work_program: list[dict], auditors: list[dict]
-) -> dict:
-    """Aggregate hours per auditor and flag overruns."""
-    aggregated: dict[str, float] = {}
+def check_resource_totals(work_program: list[dict], auditors: list[dict]) -> dict:
+    """Aggregate all assignments and compare hours without binary float drift."""
+    aggregated: dict[str, Decimal] = {}
     for entry in work_program:
         for name, hours in calculate_hours(entry).items():
-            aggregated[name] = aggregated.get(name, 0) + hours
-
+            aggregated[name] = aggregated.get(name, Decimal(0)) + hours
     alerts = []
     summary = []
     for auditor in auditors:
         name = auditor["name"]
-        assigned = aggregated.get(name, 0)
-        available = auditor["available_hours"]
-        overrun = assigned - available
+        assigned = aggregated.get(name, Decimal(0))
+        available = Decimal(str(auditor["available_hours"]))
+        delta = assigned - available
         summary.append({
             "auditor": name,
-            "assigned_hours": assigned,
-            "available_hours": available,
-            "status": "OVERRUN" if overrun > 0 else "OK",
-            "delta": round(overrun, 1),
+            "assigned_hours": float(assigned),
+            "available_hours": auditor["available_hours"],
+            "status": "OVERRUN" if delta > 0 else "OK",
+            "delta": float(delta),
         })
-        if overrun > 0:
-            alerts.append(
-                f"{name}: {assigned}h assigned vs {available}h available "
-                f"(+{round(overrun,1)}h overrun)"
-            )
-
+        if delta > 0:
+            alerts.append(f"{name}: {assigned}h assigned vs {available}h available (+{delta}h overrun)")
     return {"resource_summary": summary, "alerts": alerts}
 
 
@@ -583,12 +656,12 @@ def check_resource_totals(
 
 def failed_control_ids(work_program: list[dict]) -> list[str]:
     """Control IDs whose model request failed: they have an ``error`` entry instead of a work program."""
-    return [str(entry.get("control_id", "unknown")) for entry in work_program if "error" in entry]
+    return list(dict.fromkeys(str(entry.get("control_id", "unknown")) for entry in work_program if "error" in entry))
 
 
 def to_markdown(work_program: list[dict], resource_alert: dict, run: dict | None = None) -> str:
     run = run or {}
-    failed = failed_control_ids(work_program)
+    failed = run.get("failed_request_ids", failed_control_ids(work_program))
     issues = run.get("batch_issues", [])
     scope = run.get("scope_period", AUDIT_SCOPE_PERIOD)
     lines = [
@@ -615,6 +688,8 @@ def to_markdown(work_program: list[dict], resource_alert: dict, run: dict | None
             f"Digest basis: `{provenance['digest_basis']}`",
             "",
         ]
+    if batch_id := run.get("run_log", {}).get("batch_id"):
+        lines += [f"Provider batch ID: `{batch_id}`", ""]
 
     for entry in work_program:
         if "error" in entry:
@@ -622,6 +697,7 @@ def to_markdown(work_program: list[dict], resource_alert: dict, run: dict | None
                 "---",
                 f"## {entry.get('control_id', 'unknown control')} — NO WORK PROGRAM GENERATED",
                 f"**RCM risk / path:** {entry.get('risk_id', 'n/a')} — `{entry.get('source', {}).get('rcm_pointer', 'n/a')}`",
+                f"**Request ID:** {entry.get('source', {}).get('request_id', 'n/a')}",
                 f"**ERROR:** {entry['error']}",
                 "",
             ]
@@ -631,6 +707,7 @@ def to_markdown(work_program: list[dict], resource_alert: dict, run: dict | None
             f"## {entry.get('control_id', 'n/a')} — {entry.get('control', 'n/a')}",
             f"**Risk:** {entry.get('risk_id', 'n/a')} — {entry.get('risk', 'n/a')}  ",
             f"**RCM path:** `{entry.get('source', {}).get('rcm_pointer', 'n/a')}`  ",
+            f"**Request ID:** {entry.get('source', {}).get('request_id', 'n/a')}  ",
             f"**Significance:** {entry.get('significance', 'n/a')}  ",
             f"**Control objective:** {entry.get('control_objective', 'n/a')}  ",
             f"**Frequency:** {entry.get('control_frequency', 'n/a')}  ",
@@ -723,7 +800,7 @@ def _append_text_row(sheet, values: list) -> None:
 
 def to_excel(work_program: list[dict], resource_alert: dict, output_path: Path, run: dict | None = None) -> None:
     run = run or {}
-    failed = failed_control_ids(work_program)
+    failed = run.get("failed_request_ids", failed_control_ids(work_program))
     issues = run.get("batch_issues", [])
     wb = Workbook()
 
@@ -737,7 +814,7 @@ def to_excel(work_program: list[dict], resource_alert: dict, output_path: Path, 
         "Frequency", "Test Type", "Step", "Methodology", "Evidence",
         "Pass Criteria", "Est. Hours", "Assigned To",
         "Population", "Sampling Method", "Sample Size", "CAAT Tool",
-        "Sufficiency Flags", "RCM Path",
+        "Sufficiency Flags", "RCM Path", "Request ID",
     ]
     _append_text_row(ws, headers)
     for cell in ws[1]:
@@ -747,9 +824,10 @@ def to_excel(work_program: list[dict], resource_alert: dict, output_path: Path, 
 
     for entry in work_program:
         pointer = entry.get("source", {}).get("rcm_pointer")
+        custom_id = entry.get("source", {}).get("request_id")
         if "error" in entry:
             _append_text_row(ws, [entry.get("control_id"), "", entry.get("risk_id"), "", "", "", "", "ERROR",
-                                  entry.get("error"), *([""] * 10), pointer])
+                                  entry.get("error"), *([""] * 10), pointer, custom_id])
             continue
 
         flags = ", ".join(entry.get("sufficiency_flags", []))
@@ -775,6 +853,7 @@ def to_excel(work_program: list[dict], resource_alert: dict, output_path: Path, 
             "", "", "", "",
             flags,
             pointer,
+            custom_id,
         ])
 
         for i, step in enumerate(entry.get("tests_of_effectiveness", []), 1):
@@ -793,9 +872,10 @@ def to_excel(work_program: list[dict], resource_alert: dict, output_path: Path, 
                 step.get("caat_tool"),
                 "",
                 pointer,
+                custom_id,
             ])
 
-    col_widths = [12, 45, 10, 12, 22, 14, 12, 16, 45, 16, 45, 45, 10, 22, 45, 16, 12, 14, 35, 36]
+    col_widths = [12, 45, 10, 12, 22, 14, 12, 16, 45, 16, 45, 45, 10, 22, 45, 16, 12, 14, 35, 36, 32]
     for i, width in enumerate(col_widths, 1):
         ws.column_dimensions[get_column_letter(i)].width = width
     for row in ws.iter_rows(min_row=2):
@@ -834,7 +914,8 @@ def to_excel(work_program: list[dict], resource_alert: dict, output_path: Path, 
         ("Mode", "SYNTHETIC DEMO (offline)" if run.get("mode") == "demo" else "Planning output"),
         ("Scope", run.get("scope_period", AUDIT_SCOPE_PERIOD)),
         ("Expected controls", len(work_program)),
-        ("Failed controls", ", ".join(failed) or "None"),
+        ("Failed request IDs", ", ".join(failed) or "None"),
+        ("Provider batch ID", run.get("run_log", {}).get("batch_id")),
         ("RCM SHA-256", run.get("input_provenance", {}).get("rcm_sha256")),
         ("Resource directory SHA-256", run.get("input_provenance", {}).get("resources_sha256")),
         ("Digest basis", run.get("input_provenance", {}).get("digest_basis")),
@@ -893,6 +974,16 @@ def flatten_rcm(rcm_data: dict) -> list[dict]:
                 "control_design_effectiveness": ctrl.get("control_design_effectiveness"),
                 "it_dependency_reliability": it.get("control_reliability"),
             })
+    counts = Counter(control["control_id"] for control in controls)
+    used = set(counts)
+    for control in controls:
+        if counts[control["control_id"]] > 1:
+            occurrence = f"{control['risk_id']}:{control['control_id']}".encode()
+            custom_id = "uc8-" + hashlib.sha256(occurrence).hexdigest()[:60]
+            if custom_id in used:
+                raise ValueError("RCM identifiers collide with an occurrence request ID")
+            used.add(custom_id)
+            control["source"]["request_id"] = custom_id
     return controls
 
 
@@ -906,6 +997,10 @@ def flatten_rcm(rcm_data: dict) -> list[dict]:
 RCM_OWNED_FIELDS = (
     "risk_id", "risk", "significance", "control_id", "control", "control_frequency", "control_owner",
 )
+
+
+def request_id(control: dict) -> str:
+    return control.get("source", {}).get("request_id", control["control_id"])
 
 
 def anchor_to_rcm(answer, control: dict) -> dict:
@@ -925,6 +1020,11 @@ def anchor_to_rcm(answer, control: dict) -> dict:
     returned_id = answer.get("control_id")
     if returned_id is not None and returned_id != control["control_id"]:
         raise ValueError(f"the model answered for control {returned_id!r}, but {control['control_id']!r} was requested")
+    if request_id(control) != control["control_id"] and answer.get("risk_id") != control["risk_id"]:
+        raise ValueError("the model answer does not identify the risk of this repeated control")
+    description = control.get("control")
+    if isinstance(description, str) and description.strip() and not answer.get("control_objective"):
+        raise ValueError("the control has RCM context but the model omitted its objective")
     if not isinstance(answer.get("test_of_design"), dict) or not answer["test_of_design"]:
         raise ValueError("the model's answer has no test of design")
     steps = answer.get("tests_of_effectiveness")
@@ -961,6 +1061,12 @@ def anchor_to_rcm(answer, control: dict) -> dict:
     return entry
 
 
+def validated_entry(answer: dict, control: dict) -> dict:
+    entry = anchor_to_rcm(answer, control)
+    contracts.require(contracts.ENTRY, entry, "Model answer")
+    return entry
+
+
 def call_demo_batch(controls: list[dict], auditors: list[dict]) -> tuple[dict, dict]:
     """Return synthetic authored answers through the same validation and exporters."""
     demo_path = Path(__file__).resolve().parent / "examples" / "synthetic" / "responses.json"
@@ -984,6 +1090,7 @@ def call_demo_batch(controls: list[dict], auditors: list[dict]) -> tuple[dict, d
 
 def generate_work_program(
     rcm_data: dict, auditors: list[dict], *, mode: str = "provider", input_provenance: dict | None = None,
+    checkpoint: BatchCheckpoint | None = None,
 ) -> dict:
     contracts.validate_inputs(rcm_data, auditors)
     if mode not in {"provider", "demo"}:
@@ -993,24 +1100,27 @@ def generate_work_program(
     scope = "Jan-Dec 2025" if mode == "demo" else AUDIT_SCOPE_PERIOD
     if not scope.strip():
         raise ValueError("AUDIT_SCOPE_PERIOD must contain a scope period")
-    batch = call_demo_batch if mode == "demo" else call_claude_batch
-    batch_results, run_log = batch(controls, auditors)
+    if mode == "demo":
+        batch_results, run_log = call_demo_batch(controls, auditors)
+    elif checkpoint is None:
+        batch_results, run_log = call_claude_batch(controls, auditors)
+    else:
+        batch_results, run_log = call_claude_batch(controls, auditors, checkpoint=checkpoint, input_provenance=provenance)
 
-    expected = {control["control_id"] for control in controls}
+    expected = {request_id(control) for control in controls}
     issues = list(run_log.get("batch_issues", []))
     issues.extend(f"Unexpected batch response ID {response_id!r}." for response_id in batch_results if response_id not in expected)
 
     work_program = []
     for control in controls:
         control_id = control["control_id"]
-        result = batch_results.get(control_id)
+        result = batch_results.get(request_id(control))
         try:
             if result is None:
                 raise ValueError("no result returned for this control")
             if isinstance(result, Exception):
                 raise ValueError(str(result))
-            entry = anchor_to_rcm(result, control)
-            contracts.require(contracts.ENTRY, entry, "Model answer")
+            entry = validated_entry(result, control)
             qa_significance = "Key" if control["control_significance"] == "Key" else control["significance"]
             sufficiency_check(entry, qa_significance, scope)
         except ValueError as exc:
@@ -1031,8 +1141,12 @@ def generate_work_program(
         if unassigned:
             resource_alert["alerts"].append(f"{entry['control_id']}: unassigned skills {', '.join(unassigned)}")
     failed = failed_control_ids(work_program)
-    status = "incomplete" if failed or issues else "complete"
-    run_log.update(mode=mode, scope_period=scope, run_status=status, input_provenance=provenance, batch_issues=issues, failed_controls=failed)
+    failed_requests = [request_id(entry) for entry in work_program if "error" in entry]
+    status = "incomplete" if failed_requests or issues else "complete"
+    run_log.update(
+        mode=mode, scope_period=scope, run_status=status, input_provenance=provenance,
+        batch_issues=issues, failed_controls=failed, failed_request_ids=failed_requests,
+    )
     output = {
         "schema_version": "1.0.0",
         "mode": mode,
@@ -1041,13 +1155,14 @@ def generate_work_program(
         "run_status": status,
         "expected_controls": len(controls),
         "failed_controls": failed,
+        "failed_request_ids": failed_requests,
         "batch_issues": issues,
         "input_provenance": provenance,
         "work_program": work_program,
         "resource_alert": resource_alert,
         "run_log": run_log,
     }
-    contracts.require(contracts.WORK_PROGRAM, output, "Work program")
+    contracts.validate_work_program(output)
     return output
 
 
@@ -1066,6 +1181,18 @@ def output_paths(output: Path, inputs: tuple[Path, ...]) -> dict[str, Path]:
         if path.exists() and not path.is_file():
             raise ValueError(f"Output path is not a file: {path}")
     return paths
+
+
+def checkpoint_directory(output: Path, protected: tuple[Path, ...]) -> Path:
+    directory = output.with_name(f".{output.stem}.uc8-batch")
+    resolved = directory.resolve()
+    if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+        raise ValueError(f"Batch checkpoint path is not a private directory: {directory}")
+    if any(source.resolve().is_relative_to(resolved) for source in protected):
+        raise ValueError(f"Batch checkpoint would overlap an input: {directory}")
+    if any(part.endswith(".uc8-batch") for part in output.parent.resolve().parts):
+        raise ValueError("Output artifacts cannot be placed inside a batch checkpoint directory.")
+    return directory
 
 
 def write_outputs(result: dict, paths: dict[str, Path]) -> None:
@@ -1106,7 +1233,10 @@ def main() -> None:
     parser.add_argument("--resources", help="Auditor resource directory JSON (default: Input/resource_directory.json)")
     parser.add_argument("--output", default="outputs/work_program.json", help="Output path for the work program JSON")
     parser.add_argument("--demo", action="store_true", help="Use the bundled synthetic inputs and answers without an API")
+    parser.add_argument("--resume", action="store_true", help="Retrieve the known provider batch for this output and inputs")
     args = parser.parse_args()
+    if args.demo and args.resume:
+        parser.error("--resume is for provider batches")
     if args.demo and (args.rcm or args.resources):
         parser.error("--demo uses the bundled synthetic inputs; omit --rcm and --resources")
 
@@ -1120,6 +1250,10 @@ def main() -> None:
         contracts.validate_inputs(rcm_data, auditors)
         protected = (rcm_path, resources_path, demo / "responses.json") if args.demo else (rcm_path, resources_path)
         paths = output_paths(Path(args.output), protected)
+        journal = checkpoint_directory(paths["json"], protected)
+        if args.demo and journal.exists():
+            raise ValueError("Choose a different output for the demo; this stem has a provider checkpoint.")
+        checkpoint = None if args.demo else BatchCheckpoint(journal, resume=args.resume)
         if not args.demo:
             load_dotenv()
             global AUDIT_SCOPE_PERIOD
@@ -1134,21 +1268,25 @@ def main() -> None:
             raise ValueError(f"An existing run lock blocks this output directory: {lock}") from exc
         try:
             paths = output_paths(paths["json"], protected)
+            checkpoint_directory(paths["json"], protected)
             result = generate_work_program(
                 rcm_data, auditors,
                 mode="demo" if args.demo else "provider",
                 input_provenance=contracts.fingerprints(rcm_bytes, resources_bytes, "file_bytes"),
+                checkpoint=checkpoint,
             )
             write_outputs(result, paths)
+            if checkpoint is not None:
+                checkpoint.finish(result)
         finally:
             lock.rmdir()
     except (OSError, ValueError) as exc:
         sys.exit(f"ERROR: {exc}")
 
     if result["run_status"] != "complete":
-        failures = ", ".join(result["failed_controls"])
+        failures = ", ".join(result["failed_request_ids"])
         issues = " ".join(result["batch_issues"])
-        sys.exit(f"ERROR: incomplete run. Failed controls: {failures or 'none'}. {issues} Review the run log.")
+        sys.exit(f"ERROR: incomplete run. Failed requests: {failures or 'none'}. {issues} Review the run log.")
 
 
 if __name__ == "__main__":

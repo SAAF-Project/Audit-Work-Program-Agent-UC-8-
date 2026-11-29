@@ -73,7 +73,7 @@ def canonical_fingerprints(rcm_data, auditors):
 def validate_inputs(rcm_data, auditors):
     require(RCM, rcm_data, "RCM")
     require(RESOURCES, auditors, "Resources")
-    seen_risks, seen_controls = set(), set()
+    seen_risks = set()
     for risk_index, risk in enumerate(rcm_data["risks"]):
         pointer = f"RCM/risks/{risk_index}"
         risk_id = risk["risk_id"]
@@ -83,9 +83,8 @@ def validate_inputs(rcm_data, auditors):
         risk_controls = set()
         for control_index, control in enumerate(risk["stage2"]["controls"]):
             control_id = control["control_id"]
-            if control_id in seen_controls:
+            if control_id in risk_controls:
                 raise ValueError(f"{pointer}/stage2/controls/{control_index}/control_id: duplicate control ID {control_id!r}")
-            seen_controls.add(control_id)
             risk_controls.add(control_id)
         assessments = set()
         for assessment_index, assessment in enumerate(risk["stage3"].get("controls_it_assessment", [])):
@@ -103,3 +102,61 @@ def validate_inputs(rcm_data, auditors):
         if name in names:
             raise ValueError(f"Resources/{index}/name: duplicate auditor name {auditor['name']!r}")
         names.add(name)
+
+
+def validate_work_program(report):
+    """Validate the report and correlate its counts, occurrence IDs and batch trace."""
+    require(WORK_PROGRAM, report, "Work program")
+    log = report["run_log"]
+    rows = report["work_program"]
+    request_ids = [row["source"]["request_id"] for row in rows]
+    pointers = [row["source"]["rcm_pointer"] for row in rows]
+    pairs = [(row["risk_id"], row["control_id"]) for row in rows]
+    failed_rows = [row for row in rows if "error" in row]
+    failed_requests = [row["source"]["request_id"] for row in failed_rows]
+    failed_controls = list(dict.fromkeys(row["control_id"] for row in failed_rows))
+
+    if report["expected_controls"] != len(rows) or any(len(set(values)) != len(rows) for values in (request_ids, pointers, pairs)):
+        raise ValueError("Work program: expected occurrence count, request IDs, risks/controls or source pointers disagree")
+    if [request["custom_id"] for request in log["requests"]] != request_ids:
+        raise ValueError("Work program: trace requests do not match the ordered source occurrences")
+    if report["failed_request_ids"] != failed_requests or report["failed_controls"] != failed_controls:
+        raise ValueError("Work program: failed occurrence summaries do not match the error entries")
+    status = "incomplete" if failed_rows or report["batch_issues"] else "complete"
+    if report["run_status"] != status:
+        raise ValueError("Work program: generation status does not match the error entries and batch issues")
+    for key in ("mode", "scope_period", "run_status", "input_provenance", "batch_issues", "failed_controls", "failed_request_ids"):
+        if report[key] != log[key]:
+            raise ValueError(f"Work program: trace {key} does not match the report")
+
+    demo = report["mode"] == "demo"
+    if demo:
+        if any(log[field] is not None for field in ("api_entrypoint", "batch_id", "model")):
+            raise ValueError("Work program: synthetic trace contains provider metadata")
+    elif not log["api_entrypoint"] or not log["model"] or ((status == "complete" or log["responses"]) and not log["batch_id"]):
+        raise ValueError("Work program: provider trace has incomplete batch identity")
+
+    responses_by_id = {}
+    for response in log["responses"]:
+        responses_by_id.setdefault(response["custom_id"], []).append(response)
+    if not report["batch_issues"] and set(responses_by_id) - set(request_ids):
+        raise ValueError("Work program: unexpected trace responses require a batch issue")
+    good_ids = set(request_ids) - set(failed_requests)
+    for custom_id in good_ids:
+        responses = responses_by_id.get(custom_id, [])
+        if len(responses) != 1:
+            raise ValueError(f"Work program: successful occurrence {custom_id!r} has no unique trace response")
+        response = responses[0]
+        if response["status"] != ("synthetic" if demo else "succeeded") or not response["raw_response"] or "error" in response:
+            raise ValueError(f"Work program: successful occurrence {custom_id!r} has an unsuccessful trace response")
+        missing_tokens = [response[key] is None for key in ("input_tokens", "output_tokens")]
+        if missing_tokens != [demo, demo]:
+            raise ValueError(f"Work program: successful occurrence {custom_id!r} has invalid token accounting")
+
+    token_totals = {
+        key: None if demo else sum(row[key] or 0 for row in log["responses"])
+        for key in ("input_tokens", "output_tokens")
+    }
+    token_totals["total_tokens"] = None if demo else sum(token_totals.values())
+    if log["token_totals"] != token_totals:
+        raise ValueError("Work program: batch token totals do not match the recorded responses")
