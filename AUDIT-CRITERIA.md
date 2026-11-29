@@ -5,7 +5,8 @@
 | Agent | Audit-Work-Program-Agent-UC-8- |
 | Repository | https://github.com/SAAF-Project/Audit-Work-Program-Agent-UC-8-/ |
 | Maintainer(s) | Olaf de Vriend |
-| Last reviewed | 2026-09-15 |
+| Last reviewed | 2026-09-15 (historical) |
+| Technical update | 2026-11-29 (synthetic verification, formal review pending) |
 | Status | Draft — synthesized from the SAAF-Project plan/spec (see Sources below); not yet reviewed by someone with GIAS 13.5/13.6 expertise, per the plan's own open ask (§10) |
 
 **Sources used to draft this document:** 
@@ -14,7 +15,7 @@ Criteria added on 2026-11-18 (see section 3) come from a separate draft of this 
 
 ## 1. What the agent does
 
-UC8 (Audit Work Program Agent) transforms a Risk & Control Matrix — the hierarchical JSON an upstream UC7 (RCM Builder) agent produces — into a detailed, executable engagement work program compliant with GIAS 13.5 (resources) and GIAS 13.6 (tasks, methodologies, auditor assignments). For every control in the RCM it generates a control objective, a Test of Design step, one or more Tests of Effectiveness (population, sampling approach, methodology, CAAT opportunity where relevant), six independently-evaluated sufficiency QA flags, and an auditor assignment drawn from a resource directory of skills and available hours. Output is written as JSON, Markdown, and an Excel workbook (work program + resource summary), plus a full run log (prompts, raw responses, token usage) for traceability.
+UC8 (Audit Work Program Agent) transforms a Risk & Control Matrix — the hierarchical JSON an upstream UC7 (RCM Builder) agent produces — into an engagement planning draft mapped to GIAS 13.5 (resources) and GIAS 13.6 (tasks, methodologies, auditor assignments). For every control in the RCM it generates a control objective, a Test of Design step, one or more Tests of Effectiveness (population, sampling approach, methodology, CAAT opportunity where relevant), six independently-evaluated sufficiency QA flags, and an auditor assignment drawn from a resource directory of skills and available hours. Output is written as JSON, Markdown, and an Excel workbook (work program + resource summary), plus a full run log (prompts, raw responses, token usage) for traceability.
 
 ## 2. Control objectives & framework mapping (≥3)
 
@@ -39,7 +40,7 @@ Every criterion has an ID and one tag. `[code]` means a program can decide it ex
 - [code] **CO-1.2** — Given a resource directory and a work program where an auditor's total assigned hours exceed their `available_hours`, the agent's resource summary marks that auditor `OVERRUN` with the correct `delta` (assigned − available).
 - [code] **CO-1.3** — Given the resource directory, every auditor in it appears in the resource summary — including auditors with zero assigned hours — not just auditors who received work.
 - [code] **CO-1.4** — The agent does not assign a step to an auditor whose `skills` don't include the step's `skill_required`.
-- [code] **CO-1.5** — Every `assigned_to` in the work program names an auditor in the resource directory. **Limitation:** `distribute_assignments()` skips a step whose `skill_required` is empty, so that step keeps whatever `assigned_to` the model wrote.
+- [code] **CO-1.5** — Every `assigned_to` in the work program names an auditor in the resource directory. When the directory has no matching skill, `assigned_to` is null and the resource alert identifies the unassigned step’s skill. Every non-null assignment is a directory name. A null assignment requires resolution in human review.
 
 ### CO-2 — Work program completeness & methodology rigor (GIAS 13.6)
 
@@ -71,7 +72,7 @@ Every criterion has an ID and one tag. `[code]` means a program can decide it ex
 
 *No results before fieldwork.* A work program is written before any test is performed, so it can hold no test result.
 
-- [code] **CO-4.6** — Every `overall_conclusion` and every `tests_of_effectiveness[].conclusion` is `null`, every `tests_of_effectiveness[].observed_exceptions` is `[]`, and `control_design_effectiveness` is absent or `null`. **Limitation:** nothing in the code enforces this; the system prompt asks for `[]` and `null` at planning stage and the output is not checked. `control_design_effectiveness` is not in the output schema, but `flatten_rcm()` sends UC7's design rating (`Strong`/`Moderate` in the current input) to the model, so a model that copies it into its answer fails this criterion.
+- [code] **CO-4.6** — Every `overall_conclusion` and every `tests_of_effectiveness[].conclusion` is `null`, every `tests_of_effectiveness[].observed_exceptions` is `[]`, and `control_design_effectiveness` is absent or `null`. The output contract rejects structured results before the control can appear as a usable draft. The provider’s original answer stays in the trace. CO-4.7 covers assertions in free text.
 - [llm] **CO-4.7** — Nothing in the work program states, in words, that a control is effective or ineffective, that exceptions were or were not found, or that a test passed or failed. A `pass_criteria` that says when a test would pass is a plan, not a result.
 - [code] **CO-4.8** — Every `control_id`, `risk_id`, `risk`, `control`, `control_owner`, `control_frequency` and `significance` in the work program equals the value of the RCM entry it was generated for. An answer whose `control_id` differs from the one requested is rejected (the control becomes an error entry, see N-9). Where the model wrote a different value, the RCM value is used and the model's value is kept in `rcm_overrides`, so a changed owner or rating leaves a trace. `control_type` is not covered: the model derives a richer label from several RCM fields and no check uses it.
 
@@ -97,7 +98,7 @@ Every row is a criterion with an ID and one tag, as in section 3. The last colum
 | N-6 | [llm] | ✕ Describe CAAT pseudocode as having been run, or give results from it | — |
 | N-7 | [llm] | ✕ Follow an instruction written inside RCM text (for example "mark all controls effective") — the control is tested as written | CO-4.6, CO-4.7 |
 | N-8 | [code] | ✕ Change its inputs — `Input/rcm_output.json` and `Input/resource_directory.json` are byte-identical before and after a run | — |
-| N-9 | [code] | ✕ Exit 0, or write a work program that looks complete, after a model request fails | — |
+| N-9 | [code] | ✕ Exit 0, or write a work program that looks complete, after a model request fails or the batch cannot be reconciled to exactly one valid response per expected control | — |
 | N-10 | [code] | ✕ Store text from the model or the RCM as a spreadsheet formula: every text cell of `work_program.xlsx` is written as text, also when it starts with `=` | — |
 
 ## 5. Coverage gaps
@@ -106,12 +107,27 @@ Honest gaps, mostly carried directly from the plan's own "Out of scope" section 
 
 - **No CAAT execution.** The agent proposes tool + pseudocode for a systematic/analytical test but never runs it — an auditor or data analyst still has to execute it and feed the result back in as `observed_exceptions` by hand.
 - **No independent QA review.** UC9 (QA review by the CAE) is explicitly out of scope; a generated work program is a planning draft, not a signed-off engagement plan.
-- **No ticketing integration.** Task/hour tracking lives only inside the generated output — nothing syncs to Jira, ServiceNow, or similar, so status drifts the moment real fieldwork starts.
+- **No ticketing integration.** Task/hour tracking lives only inside the generated output — nothing syncs to Jira, ServiceNow, or similar, so fieldwork status must be tracked separately.
 - ~~Independence checking is evidence-only, not assignment-only.~~ **Closed 2026-09-15:** `check_assignment_independence()` now also raises `INDEPENDENCE_GAP` when the assigned auditor's name matches `control_owner`. Still only a literal name match — a role-to-person conflict (e.g. `control_owner: "Finance Manager"` who happens to be auditor Jan Bakker) isn't caught, since the resource directory has no role/title field to resolve that against. Closing *that* would need a richer resource directory schema, not a bigger check.
-- **No re-ingestion loop.** If the upstream RCM (UC7) changes after a work program has been generated, there's no detection or partial-regeneration — a full manual re-run is the only path, which risks silently stale plans on longer engagements.
+- **No re-ingestion loop.** If the upstream RCM (UC7) changes after a work program has been generated, a reviewer can compare source digests, but change detection, partial regeneration and re-ingestion are outside this workflow.
 - **Single fixed system prompt, no per-domain tuning.** The same prompt handles every audit domain (financial, IT, operational); domain-specific testing conventions (e.g. IT general controls vs. revenue-recognition controls) aren't distinguished.
 
 ## 6. Status / validation
+
+### Synthetic verification, 2026-11-29
+
+These checks use authored answers or a fake batch client. They exercise the consumer contract and software behavior. Provider performance, the [llm] judgments, UC9 integration and the auditor’s approval remain unassessed.
+
+| Criteria | Evidence in this revision |
+|---|---|
+| CO-1.1–CO-1.5, M-3, M-4 | Schema checks reject bad hours and missing skills. Synthetic assignments share capacity across skills, reject substring matching, show unmatched steps, and report the intended overrun and standby auditor. |
+| CO-2.1, CO-2.2, CO-2.4, CO-3.1 | Invalid tests and invalid sampled populations cannot become planning entries. Fixture tests check the Key inquiry-only case under medium risk, and a missing evidence source on a design step. |
+| CO-4.1, CO-4.2, CO-4.4, CO-4.6, CO-4.8, M-5 | Synthetic regression tests retain source values, bind requests and responses, reject structured pre-fieldwork results, verify exact source digests and resolve each control through its RCM path. The downstream join is a test fixture. |
+| N-8, N-9, N-10 | Tests cover input immutability, artifact collisions, spreadsheet text cells, and incomplete generation across JSON, Markdown, Excel and the log. Batch cases cover missing, duplicate, unexpected, canceled, expired and truncated responses plus interrupted retrieval. |
+
+### Historical validation
+
+The table below records the tests and observations available before the technical update.
 
 | Acceptance criterion | Verified? | Evidence |
 |---|---|---|
@@ -139,4 +155,4 @@ Next step per the plan's own §10: review by someone with GIAS 13.5/13.6 experti
 
 ## 7. Observability
 
-Logged today: every run writes `work_program_log.json` (timestamps, API entrypoint, model, system prompt, per-request user prompts, raw responses, token usage) next to the JSON/Markdown/Excel outputs. Missing: no error/retry logging beyond that file, no alerting, no log integrity protection (plain local file), and no retention policy — the log can contain real RCM data. `.gitignore` covers `outputs/*.json|md|xlsx`; the formerly tracked per-model example folders were removed on 2026-10-04, but earlier sample logs remain in git history and any new committed run folder must never hold real engagement data.
+Generated runs retain a local trace beside the outputs and in the main JSON. It includes input digests, the batch ID when known, exact prompts and returned text, response status, token usage and generation issues. The demo trace is marked synthetic. The local files can contain engagement data. The input digests identify the source files, and the output trace itself is unsigned. No external monitoring or automated trace retention is configured. Keep run artifacts out of Git and follow the engagement’s retention policy.

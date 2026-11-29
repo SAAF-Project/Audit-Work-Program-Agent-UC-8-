@@ -1,0 +1,171 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "UC7 RCM 2.0.0 fields consumed by UC8",
+  "description": "Consumer projection of Input/rcm-schema.json. Additional UC7 fields are accepted.",
+  "type": "object",
+  "properties": {
+    "rcm_version": {
+      "const": "2.0.0"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "risks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "risk_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}(?![\\s\\S])"
+          },
+          "stage1": {
+            "type": "object",
+            "properties": {
+              "risk_statement": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "risk_category": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source_references": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              }
+            },
+            "required": [
+              "risk_statement"
+            ]
+          },
+          "stage2": {
+            "type": "object",
+            "properties": {
+              "inherent_risk_rating": {
+                "enum": [
+                  "Low",
+                  "Medium",
+                  "High"
+                ]
+              },
+              "controls": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "control_id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}(?![\\s\\S])"
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "control_owner": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "frequency": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "execution_type": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "nature": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "evidence_type": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "control_design_effectiveness": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "significance": {
+                      "enum": [
+                        "Key",
+                        "Non-Key",
+                        null
+                      ]
+                    }
+                  },
+                  "required": [
+                    "control_id"
+                  ]
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "inherent_risk_rating",
+              "controls"
+            ]
+          },
+          "stage3": {
+            "type": "object",
+            "properties": {
+              "controls_it_assessment": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "control_id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}(?![\\s\\S])"
+                    },
+                    "control_reliability": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "control_id"
+                  ]
+                }
+              }
+            },
+            "required": []
+          }
+        },
+        "required": [
+          "risk_id",
+          "stage1",
+          "stage2",
+          "stage3"
+        ]
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "rcm_version",
+    "risks"
+  ]
+}

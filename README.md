@@ -1,215 +1,83 @@
 # UC8 — Audit Work Program Agent
 
-Part of the **Standard Audit Agent Framework (SAAF)**.
-
-Transforms a Risk & Control Matrix (RCM) into a detailed, executable engagement work program compliant with **GIAS 13.5** (resources) and **GIAS 13.6** (tasks, methodologies, auditor assignments).
-
----
+Part of the Standard Audit Agent Framework (SAAF).
 
 ## What it does
 
-For each control in the RCM the agent generates:
+UC8 turns a Risk & Control Matrix (RCM) into an engagement planning draft for auditor and CAE review, mapped to GIAS 13.5 (resources) and 13.6 (tasks, methods and assignments). It drafts one Test of Design and at least one Test of Effectiveness per control, evaluates six sufficiency flags, and allocates hours across auditors with matching skills. The resource summary lists every auditor, including those with zero assigned hours. Unassigned steps and overruns are flagged for review.
 
-| Phase | Output |
-|---|---|
-| Context | Control objective, frequency, owner |
-| Design | Test of Design step with methodology, evidence, hours, auditor |
-| Execution | Test(s) of Effectiveness with population, sampling, CAAT suggestions |
-| QA | Six sufficiency flags (INQUIRY_ONLY, EVIDENCE_MISSING, SAMPLE_TOO_SMALL, POPULATION_NOT_RECONCILED, PERIOD_INCOMPLETE, INDEPENDENCE_GAP — the last one fires either when the control owner is also the sole evidence provider, or when the assigned auditor's name matches the control owner) |
-| Planning | Auditor assignments distributed by available hours + resource overrun alerts |
+## Install and run the offline demo
 
-All controls are submitted to the API in a single batch call (50% token discount).
+Use Python 3.10 or 3.12 and install the hash-locked runtime dependencies into an isolated environment.
 
----
-
-## Output files
-
-Every run writes four files to the output folder:
-
-| File | Description |
-|---|---|
-| `work_program.json` | Full structured work program + resource alert |
-| `work_program.md` | Human-readable markdown report |
-| `work_program.xlsx` | Excel workbook — "Work Program" tab (one row per test step) + "Resource Summary" tab (all auditors, including unassigned) |
-| `work_program_log.json` | Full run log: timestamps, API entrypoint, model, prompts sent, raw responses, token usage |
-
----
-
-## Prerequisites
-
-- Python: 3.10 or newer. The code uses `dict | Exception` in type annotations,
-  which fails on Python 3.9. Tested on Python 3.12.
-- An Anthropic API key, supplied as the environment variable
-  `ANTHROPIC_API_KEY` (via `.env`, see `.env.example`). Never hard-code it.
-
----
-
-## Installation
-
-```bash
-# 1. Create and activate a virtual environment
+```sh
 python -m venv .venv
-source .venv/bin/activate   # Mac/Linux
-
-# 2. Install dependencies
-pip install -r requirements.txt
-
-# 3. Configure environment
-cp .env.example .env
-# Open .env and fill in your ANTHROPIC_API_KEY
+source .venv/bin/activate
+python -m pip install --require-hashes -r requirements.txt
+python work_program_generator.py --demo --output outputs/demo/work_program.json
 ```
 
----
+The demo uses the checked-in fictional [RCM](examples/synthetic/rcm.json), [resource directory](examples/synthetic/resources.json) and [authored answers](examples/synthetic/responses.json). It exercises the same contracts, scheduling and exporters without loading `.env` or contacting Anthropic. Expect three control entries from two risks, six test steps and a one-hour inventory-auditor overrun. The outputs identify the run as synthetic and the scope is Jan–Dec 2025.
 
-## Usage
+## Run on approved input
 
-```bash
+Supply `ANTHROPIC_API_KEY` in the environment or in a local `.env` created from [the example](.env.example). Set `AUDIT_SCOPE_PERIOD` when the default `Jan-Dec 2025` is unsuitable. Use synthetic data while developing. Obtain approval for the RCM, the input data and the provider processing before running on engagement material.
+
+```sh
 python work_program_generator.py \
-    --rcm Input/rcm_output.json \
-    --resources Input/resource_directory.json \
+    --rcm path/to/approved-rcm.json \
+    --resources path/to/approved-resources.json \
     --output outputs/work_program.json
 ```
 
-### Arguments
+The provider path submits one batch with one request per control. If a submission or retrieval fails, check its provider status using the logged batch ID when available before retrying. A local polling timeout can occur while the provider still has the batch. Use a dedicated output directory per active run. After an interrupted process, verify it has stopped and reconcile the known batch before clearing its local run lock.
 
-| Argument | Default | Description |
-|---|---|---|
-| `--rcm` | `Input/rcm_output.json` | Path to RCM JSON (UC7 format from upstream UC7 agent) |
-| `--resources` | `Input/resource_directory.json` | Path to auditor resource directory |
-| `--output` | `outputs/work_program.json` | Base path for all output files |
+## Input contracts
 
----
+- [UC7 RCM 2.0.0](schemas/uc7-rcm-input.schema.json) is the consumer contract for the hierarchical `risks[].stage1`, `stage2.controls[]` and `stage3` format. UC8 accepts the additional fields of the [archived UC7 producer schema](Input/rcm-schema.json). It validates its own consumed fields and cross-references before submitting a batch. Empty control hierarchies, duplicate risk or control IDs, orphaned or duplicate IT assessments, and ambiguous JSON are input errors. Optional source fields such as an unknown control owner go to the draft as `null`.
+- The [resource directory](schemas/resource-directory.schema.json) is an array of named auditors, their skills and nonnegative available hours. Names must be unique, ignoring case and surrounding whitespace. A step matches a skill by its label under the same normalization. The available-hours balance is shared across all skills.
 
-## RCM input format
+`Input/rcm_output.json` and `Input/resource_directory.json` are the historical default paths for the provider command. Use `--demo` for the isolated synthetic example. The CLI checks all artifact destinations against its input files before starting a run.
 
-The agent expects UC7 hierarchical format (`risks[].stage2.controls[]`) as produced by the upstream UC7 RCM Builder.
+## Output contracts
 
-```json
-{
-  "rcm_version": "2.0.0",
-  "risks": [
-    {
-      "risk_id": "RISK-0001",
-      "stage1": {
-        "risk_statement": "...",
-        "risk_category": "Financial"
-      },
-      "stage2": {
-        "inherent_risk_rating": "High",
-        "controls": [
-          {
-            "control_id": "CTRL-0001",
-            "description": "...",
-            "control_owner": "...",
-            "frequency": "Monthly",
-            "execution_type": "IT-Dependent",
-            "significance": "Key"
-          }
-        ]
-      }
-    }
-  ]
-}
+| Artifact | Contents |
+|---|---|
+| `work_program.json` | [Versioned contract](schemas/work-program.schema.json) with draft status, batch status, control plans/error entries, resource summary and trace |
+| `work_program.md` | Planning draft and generation status, then the tests, failed controls and resource alerts |
+| `work_program.xlsx` | Run Status, Work Program (one row per test step or failed control) and Resource Summary |
+| `work_program_log.json` | The `run_log` from the main JSON, including actual prompts, returned text, token counts, batch ID and response status for provider runs |
+
+`complete` means every expected response matched a single control and passed the structural planning contract. Resource exceptions and sufficiency flags still require review. A missing, failed, duplicated, unexpected or invalid response, or a batch transport problem, makes the run `incomplete` and the CLI exit nonzero. Incomplete artifacts keep any valid entries and identify failed controls and batch-wide issues. Invalid inputs stop before artifact generation.
+
+Each control entry contains its original `risk_id`, `control_id`, RCM JSON Pointer, request ID and upstream references when supplied. The report and log record SHA-256 digests of both inputs. CLI digests cover the exact bytes read. The in-process interface defaults to sorted, compact UTF-8 JSON digests. Structured planning fields cannot carry test conclusions or observed exceptions. These outputs can contain sensitive engagement information, including the prompt and raw response in both JSON files.
+
+## SAAF handoffs
+
+[UC7 RCM Builder](https://github.com/SAAF-Project/RCM-Builder) is a file producer. UC8 does not import or run it. A synthetic transfer test validates the producer-shaped input, resolves each UC8 source pointer and joins a test finding to its generated control objective by `control_id`. The finding interface and live UC9 validation remain separate work. Preserve both source files and the recorded hashes when handing off the draft for review.
+
+## Tests, dependencies and CI
+
+```sh
+python -m pip install --require-hashes -r requirements-dev.txt
+python -m pip check
+python -m pytest -q
 ```
 
-### Resource directory (`Input/resource_directory.json`)
+The runtime and development locks include pinned transitive dependencies and hashes. They are generated from `requirements.in` and `requirements-dev.in` using the commands in the lockfile headers. Update both locks together. CI tests the explicit pull-request head or push commit on Python 3.10 and 3.12, checks the SAAF standards on that same revision and runs the separately pinned Customs scanner on the pull-request merge commit. The scanner treats contribution files as data. Tests use synthetic input and stub the provider boundary.
 
-```json
-[
-  {
-    "name": "Jan Bakker",
-    "skills": ["Senior Auditor", "IT Audit"],
-    "available_hours": 40
-  }
-]
-```
+## Guardrails, model and data residency
 
----
+- Provider mode uses Anthropic Message Batches with the model set in `work_program_generator.py`. Each request includes the corresponding RCM control context and the auditor pool. Processing region and retention are governed by the account’s provider terms. The offline demo uses only its bundled sample data.
+- The draft goes through auditor and CAE review before fieldwork. CAAT fields contain planning suggestions for authorized reviewers. UC8 performs no fieldwork and executes no CAAT code.
+- Keep credentials in environment variables. Store engagement inputs and the four outputs in a restricted location outside Git. Apply the engagement's retention policy to raw prompts and responses. Report a vulnerability privately under the [SAAF organization disclosure policy](https://github.com/SAAF-Project/.github/blob/main/SECURITY.md).
 
-## Environment variables
+## Limitations
 
-| Variable | Required | Description |
-|---|---|---|
-| `ANTHROPIC_API_KEY` | ✅ | Your Anthropic API key |
-| `AUDIT_SCOPE_PERIOD` | Optional | Defaults to `Jan-Dec 2025` |
+Sufficiency checks that read free text are heuristic. They cannot establish evidence sufficiency, resolve role-to-person independence, or establish audit results. Batch completion is separate from audit quality. Review [the criteria and validation record](AUDIT-CRITERIA.md) for the scope of tested and judged claims.
 
----
+## License, contact and plan
 
-## Project structure
+The repository license and quarterly review ownership are pending confirmation. The audit criteria identify Olaf de Vriend as maintainer. Use the repository issue tracker for general project questions and the shared policy above for vulnerability reports.
 
-```
-Audit-Work-Program-Agent-UC-8-/
-├── .env.example                   ← copy to .env and fill in your key
-├── .claudeignore                  ← prevents Claude from reading .env
-├── .gitignore
-├── requirements.txt               ← anthropic, python-dotenv, openpyxl
-├── README.md
-├── CLAUDE.md                      ← guidance for Claude Code
-├── AUDIT-CRITERIA.md              ← A2 audit-criteria doc: control objectives, acceptance
-│                                     criteria, coverage gaps, validation status
-├── work_program_generator.py      ← main agent script
-├── work-program-agent.md          ← system prompt documentation
-├── PLAN inge-garretsen-audit-work-program-agent.md  ← original hackathon plan
-├── Input/
-│   ├── rcm_output.json            ← live RCM output from UC7 (primary input)
-│   ├── resource_directory.json   ← auditor pool with skills and available hours
-│   └── rcm-schema.json            ← UC7 RCM JSON schema reference
-└── outputs/                       ← default --output target (gitignored — see .gitignore)
-```
-
-The per-model example runs (`outputs Haiku/`, `outputs Sonnet/`, `outputs Opus/`) were removed on 2026-10-04; they remain in git history.
-
----
-
-## SAAF connections
-
-- **Upstream:** UC7 (RCM Builder) — feed its JSON output as `--rcm` (use `Input/rcm_output.json`)
-- **Downstream:** UC9 (QA Review) — consumes `control_id` → `control_objective` from this output
-
----
-
-## Guardrails
-
-- No `rm`, `sudo`, `curl`, `wget`, or `ssh` in scripts
-- No runtime `pip install`
-- No real audit evidence, credentials, or personal data committed
-- API keys loaded from environment variables only; `.env` excluded from Claude reads via `.claudeignore`
-
----
-
-## Model & data residency
-
-- Model: Anthropic Claude through the Anthropic Message Batches API. The model
-  is set in `work_program_generator.py` (`MODEL = "claude-opus-4-7"`; Sonnet
-  and Haiku alternatives are commented out next to it).
-- Data sent to the model: for each control, the RCM entry and the auditor
-  resource pool (names, skills, available hours).
-- Where the data goes: it is processed by Anthropic under the API terms of the
-  account used. Region and data retention follow those terms. No EU-hosted or
-  local model option is supported.
-- Local log: `work_program_log.json` keeps every prompt and raw answer,
-  including RCM data and auditor names, and there is no retention policy.
-  Delete it when the engagement ends.
-
----
-
-## Limitations & human review
-
-- The generated work program is a **planning draft**. A human auditor must
-  review it before use; QA review by the CAE (UC9) is a separate, still
-  required step.
-- Proposed CAAT scripts are not executed by the agent.
-- Independence checks match names literally; role-to-person conflicts are not
-  detected.
-- Full list of known gaps: [`AUDIT-CRITERIA.md` §5](AUDIT-CRITERIA.md#5-coverage-gaps).
-
----
-
-## License, contact & plan
-
-- License: TODO(owner): licence to be decided by Stichting SAAF.
-- Maintainer: Olaf de Vriend (per `AUDIT-CRITERIA.md`). Contact: open an issue
-  in this repository.
-- Plan: [`PLAN inge-garretsen-audit-work-program-agent.md`](PLAN%20inge-garretsen-audit-work-program-agent.md)
-  in this repo; also in the main repo at
-  [`plans/hackathon-2/inge-garretsen-audit-work-program-agent.md`](https://github.com/SAAF-Project/SAAF-Project/blob/main/plans/hackathon-2/inge-garretsen-audit-work-program-agent.md).
+Original plan by Inge Garretsen, [inge-garretsen-audit-work-program-agent](PLAN%20inge-garretsen-audit-work-program-agent.md). The [SAAF plan index contains the source plan](https://github.com/SAAF-Project/SAAF-Project/blob/main/plans/hackathon-2/inge-garretsen-audit-work-program-agent.md).

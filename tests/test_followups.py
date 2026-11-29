@@ -16,6 +16,7 @@ import work_program_generator as wpg
 def make_rcm(*control_ids, rating="High"):
     """A minimal UC7-style RCM: one risk with one control per id."""
     return {
+        "rcm_version": "2.0.0",
         "risks": [{
             "risk_id": "R-1",
             "stage1": {"risk_statement": "Synthetic risk", "risk_category": "Financial"},
@@ -27,6 +28,7 @@ def make_rcm(*control_ids, rating="High"):
                     for cid in control_ids
                 ],
             },
+            "stage3": {},
         }]
     }
 

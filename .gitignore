@@ -13,10 +13,11 @@ env/
 dist/
 build/
 
-# Gegenereerde output (verwijder deze regels als je outputs wilt versiebeheren)
-outputs/*.json
-outputs/*.md
-outputs/*.xlsx
+# Generated work programs and local traces
+outputs/
+.uc8-run.lock/
+.uc8-stage-*/
+test-results.xml
 
 # OS-bestanden
 .DS_Store

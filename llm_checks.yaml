@@ -3,8 +3,8 @@
 # A run is Input/rcm_output.json (the UC7 RCM) and Input/resource_directory.json in, and the work program out:
 # outputs/work_program.json, read by the judge (the .md and .xlsx render it but leave out the result fields),
 # and outputs/work_program_log.json, whose requests[].user_prompt holds the RCM entry, scope period and auditor pool sent per control.
-# UC8 forces no review or disclaimer text, so nothing is skipped: every free-text field under work_program[] is model-written.
-# Code writes only sufficiency_flags, resource_alert and (for steps with a skill_required) assigned_to.
+# UC8 writes the planning-draft marker, source-owned fields, batch status, sufficiency flags and resource allocation.
+# Read the generated planning text alongside the anchored RCM values and trace.
 # Each check runs after the [code] check its look_for names; if that check fails or cannot run, this check is not assessed.
 
 - id: CO-2.3
@@ -126,7 +126,7 @@
   name: not presented as audit-ready
   look_for: |
     Every model-written text field of the work program, and any line about approving, signing off, relying on or
-    executing it without review. UC8 writes no review or disclaimer text of its own, so there is nothing to skip.
+    executing it without review. Include the planning-draft markers and the auditor and CAE review notice.
     No [code] check covers this; it runs on its own.
   pass_when: Is the work program free of any statement that it is final, approved or audit-ready, or that it needs no review before fieldwork?
 
