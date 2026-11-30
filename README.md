@@ -45,6 +45,54 @@ Use a dedicated output directory per active run. After an interruption, confirm 
 
 `Input/rcm_output.json` and `Input/resource_directory.json` are the historical default paths for the provider command. Use `--demo` for the isolated synthetic example. The CLI checks all artifact and checkpoint destinations against its input files before starting a run.
 
+### Tabular Excel and Word input
+
+The existing `--rcm` option also accepts `.xlsx` with a single visible
+worksheet named `RCM`, or `.docx` with one top-level table. Use one row per
+risk/control occurrence, starting with the column names:
+
+| Risk ID | Risk | Inherent risk rating | Control ID | Control |
+|---|---|---|---|---|
+| R-1 | An approved record could be missing. | High | C-1 | Check approved records. |
+
+`Risk ID`, `Risk`, `Inherent risk rating` and `Control ID` are required.
+Use `Low`, `Medium` or `High` for the risk rating. The agent will stop on a
+missing rating. Optional columns are `Risk category`, `Source references`,
+`Control`, `Control owner`, `Frequency`, `Execution type`, `Control nature`,
+`Evidence type`, `Control significance` (`Key` or `Non-Key`) and
+`IT control reliability`. Separate source references with semicolons. Use
+consistent risk details when repeating a risk ID for multiple controls.
+
+The `--resources` option also accepts `.xlsx` with a single visible worksheet
+named `Auditors`. Use the columns `Name`, `Skills` and `Available hours`.
+Separate skill labels with semicolons and enter hours as numbers. The optional
+`Seniority` column records descriptive metadata. Allocation still uses exact
+skill labels and capacity. Use approved role names or pseudonyms in these files.
+
+```sh
+python work_program_generator.py --rcm approved-rcm.docx \
+    --resources approved-auditors.xlsx --xlsx-layout review --output outputs/review.json
+```
+
+The first row contains the unique column headings. Use data values in the
+named columns and plain Word table cells. Office inputs are limited to 2,000
+data rows per table, an 8 MiB file and a 32 MiB expanded package with at most
+256 parts. The adapter rejects external relationships, macros, unsupported
+table shapes and formulas. Copy the approved values into the table before
+running. Validation and translation happen locally before submission.
+
+The exact Office bytes are hashed for the existing resume and publication
+checks. The report's `rcm_pointer` addresses the normalized UC7 data, and
+`upstream_references` includes the original Excel worksheet row or Word table
+row for each control. Keep the approved source file to resolve that reference.
+The model sees the normalized data in the ordinary provider flow.
+
+Thank you to Floris Stokkers for specifying the Excel and Word intake and to
+The RCM Rangers for documenting the Excel-based workflow. This addition was
+prepared with AI assistance for the SAAF symposium on 8 December 2026,
+without prior individual coordination. This repository's table layout is an
+implementation contract for UC8.
+
 ## Output contracts
 
 | Artifact | Contents |
@@ -86,7 +134,7 @@ when resuming a provider run if the new workbook should use this layout. Use
 JSON and workbook. The option covers export of the existing validated plan,
 including incomplete drafts. Numbers Excel cannot represent exactly are stored
 as text. Overlong text is marked as an excerpt and the full value is in the
-committed report. Excel input, seniority review and underutilisation
+committed report. Seniority review and underutilisation
 criteria require separate implementation.
 
 Thank you to Floris for specifying the workbook views. This follow-up was
@@ -162,8 +210,8 @@ The [SAAF plan mapping change](https://github.com/SAAF-Project/SAAF-Project/pull
 keeps Inge Garretsen's primary UC8 plan and links the related proposals by
 Frank van Dissel and Lauren Browne, and by Floris Stokkers. The RCM Rangers
 workflow remains a separate plan. This repository is the shared destination
-for the tested RCM-to-work-program functionality. Native Excel/Word intake,
-seniority and underutilisation review, validated CAAT selection and the UC9
+for the tested RCM-to-work-program functionality. Seniority and
+underutilisation review, validated CAAT selection and the UC9
 review flow remain separate acceptance items.
 
 ## Tests, dependencies and CI

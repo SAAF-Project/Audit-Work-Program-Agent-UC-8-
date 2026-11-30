@@ -1089,7 +1089,7 @@ def to_excel(
 # RCM format adapter
 # ---------------------------------------------------------------------------
 
-def flatten_rcm(rcm_data: dict) -> list[dict]:
+def flatten_rcm(rcm_data: dict, office_locations: dict[tuple[str, str], str] | None = None) -> list[dict]:
     """Normalize UC7 hierarchical format (risks[].stage2.controls[]) to a flat control list."""
     # UC7 hierarchical format: risks[].stage2.controls[]
     controls = []
@@ -1105,6 +1105,10 @@ def flatten_rcm(rcm_data: dict) -> list[dict]:
 
         for control_index, ctrl in enumerate(stage2.get("controls", [])):
             it = it_assessments.get(ctrl.get("control_id"), {})
+            references = stage1.get("source_references", [])
+            location = (office_locations or {}).get((risk.get("risk_id"), ctrl.get("control_id")))
+            if location:
+                references = [*references, location]
             controls.append({
                 "risk_id": risk.get("risk_id"),
                 "risk": stage1.get("risk_statement"),
@@ -1119,7 +1123,7 @@ def flatten_rcm(rcm_data: dict) -> list[dict]:
                 "source": {
                     "rcm_pointer": f"/risks/{risk_index}/stage2/controls/{control_index}",
                     "request_id": ctrl.get("control_id"),
-                    "upstream_references": stage1.get("source_references", []),
+                    "upstream_references": references,
                 },
                 # Enrichment fields from the richer UC7 schema
                 "risk_category": stage1.get("risk_category"),
@@ -1244,13 +1248,13 @@ def call_demo_batch(controls: list[dict], auditors: list[dict]) -> tuple[dict, d
 
 def generate_work_program(
     rcm_data: dict, auditors: list[dict], *, mode: str = "provider", input_provenance: dict | None = None,
-    checkpoint: BatchCheckpoint | None = None,
+    checkpoint: BatchCheckpoint | None = None, office_locations: dict[tuple[str, str], str] | None = None,
 ) -> dict:
     contracts.validate_inputs(rcm_data, auditors)
     if mode not in {"provider", "demo"}:
         raise ValueError(f"Unknown run mode: {mode!r}")
     provenance = input_provenance or contracts.canonical_fingerprints(rcm_data, auditors)
-    controls = flatten_rcm(rcm_data)
+    controls = flatten_rcm(rcm_data, office_locations)
     scope = "Jan-Dec 2025" if mode == "demo" else AUDIT_SCOPE_PERIOD
     if not scope.strip():
         raise ValueError("AUDIT_SCOPE_PERIOD must contain a scope period")
@@ -1367,8 +1371,8 @@ def write_outputs(result: dict, paths: dict[str, Path], *, xlsx_layout: str = "s
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="UC8 Audit Work Program Generator")
-    parser.add_argument("--rcm", help="UC7 v2 hierarchical RCM JSON (default: Input/rcm_output.json)")
-    parser.add_argument("--resources", help="Auditor resource directory JSON (default: Input/resource_directory.json)")
+    parser.add_argument("--rcm", help="UC7 v2 JSON or a tabular .xlsx/.docx RCM (default: Input/rcm_output.json)")
+    parser.add_argument("--resources", help="Auditor resource directory JSON or .xlsx (default: Input/resource_directory.json)")
     parser.add_argument("--output", default="outputs/work_program.json", help="Output path for the work program JSON")
     parser.add_argument("--demo", action="store_true", help="Use the bundled synthetic inputs and answers without an API")
     parser.add_argument("--resume", action="store_true", help="Retrieve the known provider batch for this output and inputs")
@@ -1407,9 +1411,21 @@ def main() -> None:
     rcm_path = demo / "rcm.json" if args.demo else Path(args.rcm or "Input/rcm_output.json")
     resources_path = demo / "resources.json" if args.demo else Path(args.resources or "Input/resource_directory.json")
     try:
-        rcm_bytes, resources_bytes = rcm_path.read_bytes(), resources_path.read_bytes()
-        rcm_data = contracts.strict_json(rcm_bytes.decode("utf-8"))
-        auditors = contracts.strict_json(resources_bytes.decode("utf-8"))
+        office_locations = None
+        if rcm_path.suffix.casefold() in {".xlsx", ".docx"}:
+            from office_input import read_rcm
+
+            rcm_bytes, rcm_data, office_locations = read_rcm(rcm_path)
+        else:
+            rcm_bytes = rcm_path.read_bytes()
+            rcm_data = contracts.strict_json(rcm_bytes.decode("utf-8"))
+        if resources_path.suffix.casefold() == ".xlsx":
+            from office_input import read_resources
+
+            resources_bytes, auditors = read_resources(resources_path)
+        else:
+            resources_bytes = resources_path.read_bytes()
+            auditors = contracts.strict_json(resources_bytes.decode("utf-8"))
         contracts.validate_inputs(rcm_data, auditors)
         protected = (rcm_path, resources_path, demo / "responses.json") if args.demo else (rcm_path, resources_path)
         paths = output_paths(Path(args.output), protected)
@@ -1437,6 +1453,7 @@ def main() -> None:
                 mode="demo" if args.demo else "provider",
                 input_provenance=contracts.fingerprints(rcm_bytes, resources_bytes, "file_bytes"),
                 checkpoint=checkpoint,
+                office_locations=office_locations,
             )
             if args.xlsx_layout:
                 generation = write_outputs(result, paths, xlsx_layout=args.xlsx_layout)

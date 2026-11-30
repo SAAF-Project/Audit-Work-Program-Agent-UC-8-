@@ -94,6 +94,12 @@ Every criterion has an ID and one tag. `[code]` means a program can decide it ex
   their sources, and refuses damaged publications or an existing destination.
   Complete and incomplete synthetic CLI runs in `tests/test_word_output.py`
   verify the document and the unchanged source publication.
+- [code] **CO-4.13** — A supported Excel or Word RCM and Excel resource
+  directory pass the same input contracts as JSON. Each imported control
+  includes its source table row alongside the normalized pointer and source
+  file digest. Invalid or ambiguous input stops before provider setup and
+  artifact creation. Tests in `tests/test_office_input.py` exercise the CLI
+  with synthetic documents and a local provider transport.
 
 ## 4. Good output / never do
 

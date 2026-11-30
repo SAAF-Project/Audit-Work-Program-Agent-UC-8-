@@ -503,6 +503,7 @@ lxml==6.2.1 \
     --hash=sha256:ff1251d68f8102a87888516aef6ffad3bb7b271da170f9d515918e648ff05eb6
     # via
     #   -c requirements.txt
+    #   -r requirements.in
     #   python-docx
 openpyxl==3.1.5 \
     --hash=sha256:5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2 \
