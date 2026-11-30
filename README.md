@@ -107,8 +107,10 @@ of controls and source references may differ. UC8 uses the authoritative
 JSON pointers and source references and adds the physical Excel or Word row.
 When the JSON export carries the UC6 v2 evidence binding, relevant planning
 requests include the mapped system, report, IPE level, ITGC dependencies and
-control procedure. Include those fields in the data-processing approval for
-provider runs. The binding records source context for planning.
+control procedure. IT-dependent controls require a system name. An IPE
+grade other than `N/A` requires a report name. Include the context fields in
+the data-processing approval for provider runs. The binding records source
+context for planning.
 
 The report, trace and checkpoint store the exact Office digest in
 `rcm_sha256` and the exact companion digest in `rcm_context_sha256`. Keep both

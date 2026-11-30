@@ -260,6 +260,9 @@ def test_unbound_json_keeps_legacy_prompt_and_digest_contract(tmp_path, monkeypa
     ("bad-binding-provenance", "uc6_evidence_binding/inventory_sha256"),
     ("missing-it-indicator", "it_dependent"),
     ("missing-it-context", "report_name"),
+    ("blank-na-system", "system_name"),
+    ("blank-weak-report", "report_name"),
+    ("blank-none-report", "report_name"),
     ("invalid-json", "duplicate JSON key"),
 ])
 def test_office_context_fails_before_provider_or_publication(tmp_path, monkeypatch, case, diagnostic):
@@ -288,6 +291,12 @@ def test_office_context_fails_before_provider_or_publication(tmp_path, monkeypat
         del control["it_dependent"]
     elif case == "missing-it-context":
         del assessment["report_name"]
+    elif case == "blank-na-system":
+        assessment.update(system_name=" \t", report_name="", ipe_validation_level="N/A")
+    elif case == "blank-weak-report":
+        assessment["report_name"] = ""
+    elif case == "blank-none-report":
+        assessment.update(report_name=" \t", ipe_validation_level="None")
     elif case != "invalid-json":
         control[case] = "Non-Key" if case == "significance" else "Changed control field"
     path = tmp_path / "context.json"
@@ -298,6 +307,28 @@ def test_office_context_fails_before_provider_or_publication(tmp_path, monkeypat
         cli(monkeypatch, run.rcm, run.resources, run.output, "--rcm-context", str(path))
     assert not run.output.exists()
     assert not run.checkpoint.exists()
+
+
+def test_bound_context_accepts_deliberately_empty_names_for_na_ipe(tmp_path, monkeypatch):
+    run = NativeBatch(tmp_path, monkeypatch)
+    context, _ = context_fixture(run)
+    generated_risk, mapped_risk = context["risks"]
+    generated_risk["stage1"]["uc6_generated"] = True
+    followup = generated_risk["stage2"]["controls"][0]
+    followup["how"] = "Collect the approved ITGC review."
+    mapped = mapped_risk["stage3"]["controls_it_assessment"][0]
+    mapped.update(ipe_validation_level="N/A", report_name="")
+    generated_risk["stage3"]["controls_it_assessment"] = [{
+        **mapped, "control_id": followup["control_id"], "system_name": "", "itgc_dependency_type": [],
+    }]
+    run.rcm = tmp_path / "rcm.json"
+    run.rcm.write_text(json.dumps(context), encoding="utf-8")
+    responses = [
+        provider_row(control["control_id"], custom_id=uc8.request_id(control), risk_id=control["risk_id"])
+        for control in uc8.flatten_rcm(context)
+    ]
+    run.run(responses)
+    assert run.report("complete")
 
 
 def test_context_bytes_bind_resume_even_when_only_json_whitespace_changes(tmp_path, monkeypatch):

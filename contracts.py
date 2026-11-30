@@ -97,7 +97,7 @@ def validate_inputs(rcm_data, auditors):
         if bound and not isinstance(risk["stage1"].get("uc6_generated", False), bool):
             raise ValueError(f"{pointer}/stage1/uc6_generated: expected a boolean")
         risk_controls = set()
-        it_context_controls = set()
+        it_context_controls = {}
         for control_index, control in enumerate(risk["stage2"]["controls"]):
             control_id = control["control_id"]
             if control_id in risk_controls:
@@ -110,7 +110,7 @@ def validate_inputs(rcm_data, auditors):
                 procedure = control.get("how")
                 if not isinstance(procedure, str) or not procedure.strip():
                     raise ValueError(f"{control_pointer}/how: missing control procedure")
-                it_context_controls.add(control_id)
+                it_context_controls[control_id] = control["it_dependent"]
         assessments = set()
         for assessment_index, assessment in enumerate(risk["stage3"].get("controls_it_assessment", [])):
             control_id = assessment["control_id"]
@@ -121,8 +121,13 @@ def validate_inputs(rcm_data, auditors):
                 raise ValueError(f"{location}: duplicate IT assessment for {control_id!r}")
             assessments.add(control_id)
             if control_id in it_context_controls:
-                require(BOUND_IT_ASSESSMENT, assessment, location.removesuffix("/control_id"))
-        if absent := it_context_controls - assessments:
+                context_pointer = location.removesuffix("/control_id")
+                require(BOUND_IT_ASSESSMENT, assessment, context_pointer)
+                if it_context_controls[control_id] and not assessment["system_name"].strip():
+                    raise ValueError(f"{context_pointer}/system_name: IT-dependent controls require a system name")
+                if assessment["ipe_validation_level"] != "N/A" and not assessment["report_name"].strip():
+                    raise ValueError(f"{context_pointer}/report_name: an IPE grade other than N/A requires a report name")
+        if absent := it_context_controls.keys() - assessments:
             raise ValueError(f"{pointer}/stage3: missing bound IT assessment for {', '.join(sorted(absent))}")
 
     names = set()
