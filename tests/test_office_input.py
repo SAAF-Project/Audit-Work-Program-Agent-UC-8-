@@ -4,6 +4,9 @@ import hashlib
 import sys
 
 from docx import Document
+from docx.enum.style import WD_STYLE_TYPE
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from openpyxl import Workbook
 import pytest
 
@@ -129,6 +132,22 @@ def test_office_row_limit_stops_before_provider(tmp_path, monkeypatch):
     assert not output.parent.exists()
 
 
+def _show_hidden_style_ancestry(document, table):
+    parent = document.styles.add_style("Masked parent", WD_STYLE_TYPE.CHARACTER)
+    parent.font.hidden = True
+    child = document.styles.add_style("Child style", WD_STYLE_TYPE.CHARACTER)
+    child.base_style = parent
+    table.cell(1, 2).paragraphs[0].runs[0].style = child
+
+
+def _insert_word_symbol(document, table):
+    run = table.cell(1, 4).paragraphs[0].add_run()
+    symbol = OxmlElement("w:sym")
+    symbol.set(qn("w:font"), "Symbol")
+    symbol.set(qn("w:char"), "F0B3")
+    run._r.append(symbol)
+
+
 @pytest.mark.parametrize("case,diagnostic", [
     ("missing-rating", "missing columns: inherent risk rating"),
     ("invalid-rating", "requires inherent risk rating"),
@@ -137,10 +156,15 @@ def test_office_row_limit_stops_before_provider(tmp_path, monkeypatch):
     ("conflicting-risk", "disagrees with a previous row"),
     ("formula", "formulas or merged cells"),
     ("hidden", "hidden rows or columns"),
+    ("formatted-excel-hidden", "General or Text cell formatting"),
+    ("formatted-hours-hidden", "General or Text cell formatting"),
     ("external", "external relationships"),
     ("multiple-sheets", "one worksheet"),
     ("nonnumeric-hours", "nonnegative numeric value"),
     ("merged-word", "plain text cells"),
+    ("hidden-word", "hidden text formatting"),
+    ("style-hidden-word", "hidden text formatting"),
+    ("symbol-word", "special content"),
     ("multiple-word-tables", "one top-level table"),
     ("malformed-package", "not a readable Office table"),
 ])
@@ -150,6 +174,7 @@ def test_office_intake_stops_before_provider_and_publication(tmp_path, monkeypat
     output = tmp_path / "output" / "report.json"
     headers, rows = RCM_COLUMNS, RCM_ROWS[:1]
     mutate_xlsx = lambda sheet: None
+    mutate_auditors = lambda sheet: None
     auditor_rows = AUDITOR_ROWS
     if case == "missing-rating":
         headers = headers[:2] + headers[3:]
@@ -166,6 +191,10 @@ def test_office_intake_stops_before_provider_and_publication(tmp_path, monkeypat
         mutate_xlsx = lambda sheet: setattr(sheet["E2"], "value", "=1+1")
     if case == "hidden":
         mutate_xlsx = lambda sheet: setattr(sheet.row_dimensions[2], "hidden", True)
+    if case == "formatted-excel-hidden":
+        mutate_xlsx = lambda sheet: setattr(sheet["C2"], "number_format", ";;;")
+    if case == "formatted-hours-hidden":
+        mutate_auditors = lambda sheet: setattr(sheet["C3"], "number_format", ";;;")
     if case == "external":
         mutate_xlsx = lambda sheet: setattr(sheet["H2"], "hyperlink", "https://example.invalid/ref")
     if case == "multiple-sheets":
@@ -175,13 +204,20 @@ def test_office_intake_stops_before_provider_and_publication(tmp_path, monkeypat
 
     if case == "merged-word":
         docx(rcm, headers, rows, lambda document, table: table.cell(1, 0).merge(table.cell(1, 1)))
+    elif case == "hidden-word":
+        docx(rcm, headers, rows, lambda document, table: setattr(
+            table.cell(1, 2).paragraphs[0].runs[0].font, "hidden", True))
+    elif case == "style-hidden-word":
+        docx(rcm, headers, rows, _show_hidden_style_ancestry)
+    elif case == "symbol-word":
+        docx(rcm, headers, rows, _insert_word_symbol)
     elif case == "multiple-word-tables":
         docx(rcm, headers, rows, lambda document, table: document.add_table(rows=1, cols=1))
     elif case == "malformed-package":
         rcm.write_bytes(b"Invalid Office package")
     else:
         xlsx(rcm, "RCM", headers, rows, mutate_xlsx)
-    xlsx(resources, "Auditors", AUDITOR_COLUMNS, auditor_rows)
+    xlsx(resources, "Auditors", AUDITOR_COLUMNS, auditor_rows, mutate_auditors)
     monkeypatch.setattr(uc8, "load_dotenv", lambda: pytest.fail("invalid inputs reached provider configuration"))
     with pytest.raises(SystemExit, match=diagnostic):
         cli(monkeypatch, rcm, resources, output)

@@ -7,6 +7,8 @@ from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile, ZipFile
 
 from docx import Document
+from docx.enum.style import WD_STYLE_TYPE
+from docx.oxml.ns import qn
 from lxml import etree
 from openpyxl import load_workbook
 
@@ -20,7 +22,7 @@ RCM_REQUIRED = ("risk id", "risk", "inherent risk rating", "control id")
 RCM_OPTIONAL = (
     "risk category", "source references", "control", "control owner", "frequency",
     "execution type", "control nature", "evidence type", "control significance",
-    "it control reliability",
+    "recorded design effectiveness", "it control reliability",
 )
 RESOURCE_REQUIRED = ("name", "skills", "available hours")
 RESOURCE_OPTIONAL = ("seniority",)
@@ -28,6 +30,7 @@ CONTENT_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
 RELATIONSHIPS = "http://schemas.openxmlformats.org/package/2006/relationships"
 WORKSHEET = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 MAX_COLUMNS = len(RCM_REQUIRED) + len(RCM_OPTIONAL)
+WORD_HIDDEN_FORMATS = ("vanish", "webHidden", "specVanish")
 
 
 def _read_bytes(path: Path) -> bytes:
@@ -87,6 +90,11 @@ def _xlsx(raw, sheet_name):
             if any(node.get("hidden") in {"1", "true"}
                    for node in sheet_xml.iter(f"{{{WORKSHEET}}}{kind}")):
                 raise ValueError("Excel input must not contain hidden rows or columns.")
+        sheet_format = sheet_xml.find(f"{{{WORKSHEET}}}sheetFormatPr")
+        if sheet_format is not None and sheet_format.get("zeroHeight") in {"1", "true"}:
+            raise ValueError("Excel input must not contain hidden rows or columns.")
+        if sheet_xml.find(f".//{{{WORKSHEET}}}conditionalFormatting") is not None:
+            raise ValueError("Excel input must not contain conditional formatting.")
     workbook = load_workbook(BytesIO(raw), read_only=True, data_only=False, keep_links=False)
     try:
         if workbook.sheetnames != [sheet_name] or workbook[sheet_name].sheet_state != "visible":
@@ -100,9 +108,59 @@ def _xlsx(raw, sheet_name):
                 raise ValueError(f"Excel {sheet_name} row {position} exceeds the column limit.")
             if any(cell.data_type in {"f", "e"} for cell in row):
                 raise ValueError(f"Excel {sheet_name} row {position} contains a formula or error cell.")
+            if any(cell.value is not None and cell.number_format not in (
+                {"General", "@"} if isinstance(cell.value, str) else {"General"}
+            ) for cell in row):
+                raise ValueError(f"Excel {sheet_name} row {position} requires General or Text cell formatting.")
             yield position, [cell.value for cell in row]
     finally:
         workbook.close()
+
+
+def _reject_hidden_word_text(document, table):
+    stylebook = document.styles
+    definitions = {style.style_id: style.element for style in stylebook}
+    applied = {item.get(qn("w:val")) for item in table._tbl.xpath(
+        "./w:tblPr/w:tblStyle | .//w:pPr/w:pStyle | .//w:rPr/w:rStyle"
+    )}
+    for kind in (WD_STYLE_TYPE.TABLE, WD_STYLE_TYPE.PARAGRAPH, WD_STYLE_TYPE.CHARACTER):
+        if default := stylebook.default(kind):
+            applied.add(default.style_id)
+    roots = [table._tbl, *stylebook.element.findall(qn("w:docDefaults"))]
+    visited = set()
+    while applied:
+        style_id = applied.pop()
+        if style_id in visited:
+            continue
+        style = definitions.get(style_id)
+        if style is None:
+            raise ValueError("Word RCM table references an unknown text or table style.")
+        visited.add(style_id)
+        roots.append(style)
+        parent = style.find(qn("w:basedOn"))
+        if parent is not None:
+            applied.add(parent.get(qn("w:val")))
+    tags = tuple(qn(f"w:{name}") for name in WORD_HIDDEN_FORMATS)
+    if any(flag.get(qn("w:val")) not in {"0", "false", "off"}
+           for root in roots for flag in root.iter(*tags)):
+        raise ValueError("Word RCM table must not contain hidden text formatting.")
+
+
+def _require_plain_word_table(table):
+    allowed_children = {
+        "tbl": ("tblPr", "tblGrid", "tr"),
+        "tr": ("trPr", "tc"),
+        "tc": ("tcPr", "p"),
+        "p": ("pPr", "r"),
+        "r": ("rPr", "br", "cr", "noBreakHyphen", "t", "tab"),
+    }
+    for parent, children in allowed_children.items():
+        allowed = {qn(f"w:{child}") for child in children}
+        for element in table._tbl.iter(qn(f"w:{parent}")):
+            if any(child.tag not in allowed for child in element):
+                raise ValueError("Word RCM table requires plain text cells without embedded or special content.")
+    if table._tbl.xpath(".//w:gridSpan | .//w:vMerge | .//w:hMerge | .//w:gridBefore | .//w:gridAfter"):
+        raise ValueError("Word RCM table requires plain text cells without merges or skipped columns.")
 
 
 def _docx(raw):
@@ -113,14 +171,10 @@ def _docx(raw):
     if len(tables) != 1 or len(document.element.body.xpath(".//w:tbl")) != 1:
         raise ValueError("Word RCM input must contain one top-level table.")
     table = tables[0]
-    if table._tbl.xpath(
-        ".//w:gridSpan | .//w:vMerge | .//w:hMerge | .//w:gridBefore | .//w:gridAfter | "
-        ".//w:fldSimple | .//w:instrText | .//w:sdt | .//w:ins | .//w:del | "
-        ".//w:moveFrom | .//w:moveTo | .//w:drawing | .//w:object"
-    ):
-        raise ValueError("Word RCM table requires plain text cells without merges, fields or revisions.")
+    _require_plain_word_table(table)
     if len(table.columns) > MAX_COLUMNS or len(table.rows) > MAX_ROWS + 1:
         raise ValueError("Word RCM table exceeds the column or row limit.")
+    _reject_hidden_word_text(document, table)
     for position, row in enumerate(table.rows, start=1):
         yield position, [cell.text for cell in row.cells]
 
@@ -208,6 +262,7 @@ def read_rcm(path: Path):
             ("description", "control"), ("control_owner", "control owner"), ("frequency", "frequency"),
             ("execution_type", "execution type"), ("nature", "control nature"),
             ("evidence_type", "evidence type"), ("significance", "control significance"),
+            ("control_design_effectiveness", "recorded design effectiveness"),
         ):
             control[key] = _text(row.get(column), at, column)
         risk["stage2"]["controls"].append(control)

@@ -59,8 +59,9 @@ risk/control occurrence, starting with the column names:
 Use `Low`, `Medium` or `High` for the risk rating. The agent will stop on a
 missing rating. Optional columns are `Risk category`, `Source references`,
 `Control`, `Control owner`, `Frequency`, `Execution type`, `Control nature`,
-`Evidence type`, `Control significance` (`Key` or `Non-Key`) and
-`IT control reliability`. Separate source references with semicolons. Use
+`Evidence type`, `Control significance` (`Key` or `Non-Key`),
+`Recorded design effectiveness` and `IT control reliability`. The two
+assessment fields describe prior RCM input. Separate source references with semicolons. Use
 consistent risk details when repeating a risk ID for multiple controls.
 
 The `--resources` option also accepts `.xlsx` with a single visible worksheet
@@ -74,11 +75,13 @@ python work_program_generator.py --rcm approved-rcm.docx \
     --resources approved-auditors.xlsx --xlsx-layout review --output outputs/review.json
 ```
 
-The first row contains the unique column headings. Use data values in the
-named columns and plain Word table cells. Office inputs are limited to 2,000
+The first row contains the unique column headings. Use General cell formatting
+in Excel, or Text for text cells, and visible plain text in Word table cells.
+Office inputs are limited to 2,000
 data rows per table, an 8 MiB file and a 32 MiB expanded package with at most
 256 parts. The adapter rejects external relationships, macros, unsupported
-table shapes and formulas. Copy the approved values into the table before
+table shapes, formulas, hidden input and conditional Excel formatting.
+Copy the approved values into the table before
 running. Validation and translation happen locally before submission.
 
 The exact Office bytes are hashed for the existing resume and publication
