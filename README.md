@@ -80,7 +80,8 @@ in Excel, or Text for text cells, and visible plain text in Word table cells.
 Office inputs are limited to 2,000
 data rows per table, an 8 MiB file and a 32 MiB expanded package with at most
 256 parts. The adapter rejects external relationships, macros, unsupported
-table shapes, formulas, hidden input and conditional Excel formatting.
+table shapes, formulas, hidden input, unresolved Word revisions and
+conditional Excel formatting.
 Copy the approved values into the table before
 running. Validation and translation happen locally before submission.
 

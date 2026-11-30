@@ -148,6 +148,13 @@ def _insert_word_symbol(document, table):
     run._r.append(symbol)
 
 
+def _track_word_row_deletion(document, table):
+    deletion = OxmlElement("w:del")
+    deletion.set(qn("w:id"), "1")
+    deletion.set(qn("w:author"), "Synthetic reviewer")
+    table.rows[1]._tr.get_or_add_trPr().append(deletion)
+
+
 @pytest.mark.parametrize("case,diagnostic", [
     ("missing-rating", "missing columns: inherent risk rating"),
     ("invalid-rating", "requires inherent risk rating"),
@@ -165,6 +172,7 @@ def _insert_word_symbol(document, table):
     ("hidden-word", "hidden text formatting"),
     ("style-hidden-word", "hidden text formatting"),
     ("symbol-word", "special content"),
+    ("tracked-deletion-word", "unresolved tracked revisions"),
     ("multiple-word-tables", "one top-level table"),
     ("malformed-package", "not a readable Office table"),
 ])
@@ -211,6 +219,8 @@ def test_office_intake_stops_before_provider_and_publication(tmp_path, monkeypat
         docx(rcm, headers, rows, _show_hidden_style_ancestry)
     elif case == "symbol-word":
         docx(rcm, headers, rows, _insert_word_symbol)
+    elif case == "tracked-deletion-word":
+        docx(rcm, headers, rows, _track_word_row_deletion)
     elif case == "multiple-word-tables":
         docx(rcm, headers, rows, lambda document, table: document.add_table(rows=1, cols=1))
     elif case == "malformed-package":

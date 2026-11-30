@@ -161,6 +161,12 @@ def _require_plain_word_table(table):
                 raise ValueError("Word RCM table requires plain text cells without embedded or special content.")
     if table._tbl.xpath(".//w:gridSpan | .//w:vMerge | .//w:hMerge | .//w:gridBefore | .//w:gridAfter"):
         raise ValueError("Word RCM table requires plain text cells without merges or skipped columns.")
+    revisions = (
+        "ins", "del", "moveFrom", "moveTo", "cellIns", "cellDel", "cellMerge",
+        "tblPrChange", "tblPrExChange", "tblGridChange", "trPrChange", "tcPrChange", "pPrChange", "rPrChange",
+    )
+    if next(table._tbl.iter(*(qn(f"w:{name}") for name in revisions)), None) is not None:
+        raise ValueError("Word RCM table must not contain unresolved tracked revisions.")
 
 
 def _docx(raw):
