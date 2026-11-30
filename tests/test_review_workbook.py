@@ -8,7 +8,7 @@ import openpyxl
 import pytest
 
 from publication import Publication, artifact_paths
-from test_native_batch import NativeBatch, producer_row, producer_shaped_overlap
+from test_native_batch import NativeBatch, provider_row, producer_shaped_overlap
 import work_program_generator as wpg
 
 
@@ -66,6 +66,14 @@ def test_review_layout_keeps_source_bound_draft_and_alerts(tmp_path, monkeypatch
         assert summary["RCM SHA-256"] == report["input_provenance"]["rcm_sha256"]
         planned = sum("error" not in entry for entry in report["work_program"])
         assert summary["Controls with proposed tests"] == planned
+        steps = [step for entry in report["work_program"] if "error" not in entry
+                 for step in (entry["test_of_design"], *entry["tests_of_effectiveness"])]
+        assert summary["Planned test steps"] == len(steps)
+        assert summary["Estimated test hours"] == pytest.approx(sum(step["estimated_hours"] for step in steps))
+        assert summary["Available hours"] == pytest.approx(sum(
+            person["available_hours"] for person in report["resource_alert"]["resource_summary"]
+        ))
+        assert summary["Steps with a proposed CAAT"] == sum(bool((step.get("caat_tool") or "").strip()) for step in steps)
 
         observed_tasks = []
         for task in records(workbook["Work Program"]):
@@ -172,5 +180,36 @@ def test_review_layout_keeps_shared_control_occurrences_distinct(tmp_path, monke
         designs = {(row["Risk ID"], row["Request ID"], row["RCM Path"]) for row in rows
                    if row["Control ID"] == "CTRL-0001" and row["Test Type"] == "Design"}
         assert len(expected) == 2 and designs == expected
+    finally:
+        workbook.close()
+
+
+def test_review_layout_keeps_exact_sample_size_and_marks_long_excerpt(tmp_path, monkeypatch):
+    run = NativeBatch(tmp_path, monkeypatch)
+    sample_size = 9007199254740993
+    approach = "a" * 32766 + "😀" + "synthetic tail"
+
+    def large(answer):
+        step = answer["tests_of_effectiveness"][0]
+        step["sampling_approach"]["sample_size"] = sample_size
+        step["caat_pseudocode"] = approach
+        step["caat_tool"] = "Mock table query"
+
+    run.run([provider_row("C-1", mutate=large), provider_row("C-2")], xlsx_layout="review")
+    report = run.report("complete")
+    workbook = openpyxl.load_workbook(run.output.with_suffix(".xlsx"))
+    try:
+        sheet = workbook["Work Program"]
+        target = next(row for row in records(sheet)
+                      if row["Control ID"] == "C-1" and row["Test Type"] == "Effectiveness 1")
+        original = resolve_pointer(report, target["Report JSON pointer"])
+        assert original["sampling_approach"]["sample_size"] == sample_size
+        assert target["Sample Size"] == str(sample_size)
+        excerpt = target["CAAT Approach"]
+        assert excerpt.endswith(" [Full text in report JSON]")
+        assert len(excerpt.encode("utf-16-le")) // 2 <= 32767
+        assert original["caat_pseudocode"] == approach
+        assert any(cell.value == "Design" and cell.fill.fgColor.rgb.endswith("DCE9F9") for cell in sheet["H"])
+        assert any(cell.value == "Effectiveness 1" and cell.fill.fgColor.rgb.endswith("E8E0F5") for cell in sheet["H"])
     finally:
         workbook.close()

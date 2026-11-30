@@ -798,21 +798,41 @@ HEADER_FONT = Font(bold=True, color="FFFFFF")
 WRAP_TOP = Alignment(wrap_text=True, vertical="top")
 FILL_GREEN = PatternFill("solid", fgColor="C6EFCE")
 FILL_RED = PatternFill("solid", fgColor="FFC7CE")
+REVIEW_DESIGN_FILL = PatternFill("solid", fgColor="DCE9F9")
+REVIEW_EFFECTIVENESS_FILL = PatternFill("solid", fgColor="DBEFDF")
+REVIEW_CAAT_FILL = PatternFill("solid", fgColor="E8E0F5")
+EXCEL_TEXT_LIMIT = 32767
 
 
-def _append_text_row(sheet, values: list) -> None:
+def _review_cell(value):
+    if isinstance(value, str):
+        utf16 = value.encode("utf-16-le")
+        if len(utf16) > 2 * EXCEL_TEXT_LIMIT:
+            marker = " … [Full text in report JSON]"
+            prefix = utf16[:2 * (EXCEL_TEXT_LIMIT - len(marker))]
+            return prefix.decode("utf-16-le", errors="ignore") + marker
+    elif type(value) in (int, float, Decimal):
+        number = Decimal(str(value))
+        if (number.adjusted() > 307 or number.adjusted() < -307
+                or len(number.normalize().as_tuple().digits) > 15):
+            return str(value)
+    return value
+
+
+def _append_text_row(sheet, values: list, *, review: bool = False) -> None:
     """Append a row in which every string is stored as text.
 
     openpyxl turns a string that starts with "=" into a live formula. Text from the model or the RCM must never
     become one (AUDIT-CRITERIA N-10): a formula such as =HYPERLINK(...) in a workbook that auditors open and share
     could leak neighbouring cells or mislead a reviewer.
     """
-    sheet.append([
+    escaped = [
         re.sub(r"[\x00-\x08\x0b-\x0c\x0e-\x1f\ufffe\uffff]",
                lambda match: f"\\u{ord(match[0]):04x}", value)
         if isinstance(value, str) else value
         for value in values
-    ])
+    ]
+    sheet.append([_review_cell(value) for value in escaped] if review else escaped)
     for cell in sheet[sheet.max_row]:
         if isinstance(cell.value, str):
             cell.data_type = "s"
@@ -838,7 +858,7 @@ def _add_quality_alerts(workbook, work_program, resource_alert, issues) -> int:
         _append_text_row(sheet, [
             "Generation", "Batch issue", None, None, None, None, f"/batch_issues/{index}", issue,
             "Review the batch log before relying on coverage.",
-        ])
+        ], review=True)
     for index, entry in enumerate(work_program):
         source = entry["source"]
         keys = [entry["risk_id"], entry["control_id"], source["request_id"], source["rcm_pointer"]]
@@ -847,17 +867,17 @@ def _add_quality_alerts(workbook, work_program, resource_alert, issues) -> int:
             _append_text_row(sheet, [
                 "Generation", "Unprocessed control", *keys, f"{pointer}/error", entry["error"],
                 "Resolve the failed request before planning tests for this control.",
-            ])
+            ], review=True)
         for flag_index, flag in enumerate(entry.get("sufficiency_flags", [])):
             _append_text_row(sheet, [
                 "Test design", flag, *keys, f"{pointer}/sufficiency_flags/{flag_index}", None,
                 QUALITY_FOLLOW_UP.get(flag, "Review the flagged test design before fieldwork."),
-            ])
+            ], review=True)
     for index, alert in enumerate(resource_alert.get("alerts", [])):
         _append_text_row(sheet, [
             "Resources", "Resource alert", None, None, None, None, f"/resource_alert/alerts/{index}", alert,
             "Review capacity and skills in Resource Summary and Work Program.",
-        ])
+        ], review=True)
     for cell in sheet[1]:
         cell.fill = HEADER_FILL
         cell.font = HEADER_FONT
@@ -913,7 +933,7 @@ def to_excel(
                    entry.get("error"), *([""] * 10), pointer, custom_id]
             if review_layout:
                 row.extend((None, None, f"{entry_pointer}/error"))
-            _append_text_row(ws, row)
+            _append_text_row(ws, row, review=review_layout)
             continue
 
         flags = ", ".join(entry.get("sufficiency_flags", []))
@@ -943,7 +963,9 @@ def to_excel(
         ]
         if review_layout:
             row.extend((tod.get("skill_required"), None, f"{entry_pointer}/test_of_design"))
-        _append_text_row(ws, row)
+        _append_text_row(ws, row, review=review_layout)
+        if review_layout:
+            ws.cell(ws.max_row, column=8).fill = REVIEW_DESIGN_FILL
 
         for i, step in enumerate(entry.get("tests_of_effectiveness", []), 1):
             sampling = step.get("sampling_approach", {}) or {}
@@ -966,7 +988,11 @@ def to_excel(
             if review_layout:
                 row.extend((step.get("skill_required"), step.get("caat_pseudocode"),
                             f"{entry_pointer}/tests_of_effectiveness/{i - 1}"))
-            _append_text_row(ws, row)
+            _append_text_row(ws, row, review=review_layout)
+            if review_layout:
+                ws.cell(ws.max_row, column=8).fill = (
+                    REVIEW_CAAT_FILL if (step.get("caat_tool") or "").strip() else REVIEW_EFFECTIVENESS_FILL
+                )
 
     col_widths = [12, 45, 10, 12, 22, 14, 12, 16, 45, 16, 45, 45, 10, 22, 45, 16, 12, 14, 35, 36, 32]
     if review_layout:
@@ -993,7 +1019,7 @@ def to_excel(
             row_data["available_hours"],
             row_data["status"],
             row_data["delta"],
-        ])
+        ], review=review_layout)
         fill = FILL_RED if row_data["status"] == "OVERRUN" else FILL_GREEN
         for cell in ws2[ws2.max_row]:
             cell.fill = fill
@@ -1019,15 +1045,23 @@ def to_excel(
     ]
     if review_layout:
         alerts = _add_quality_alerts(wb, work_program, resource_alert, issues)
+        planned = [entry for entry in work_program if "error" not in entry]
+        steps = [step for entry in planned for step in (entry["test_of_design"], *entry["tests_of_effectiveness"])]
+        estimated = sum(Decimal(str(step["estimated_hours"])) for step in steps)
+        available = sum(Decimal(str(row["available_hours"])) for row in resource_alert.get("resource_summary", []))
         status_rows.extend([
-            ("Controls with proposed tests", sum("error" not in entry for entry in work_program)),
+            ("Controls with proposed tests", len(planned)),
+            ("Planned test steps", len(steps)),
+            ("Estimated test hours", estimated),
+            ("Available hours", available),
+            ("Steps with a proposed CAAT", sum(bool((step.get("caat_tool") or "").strip()) for step in steps)),
             ("Recorded alerts", alerts),
         ])
     else:
         status_rows.extend(("Batch issue", issue) for issue in issues)
         status_rows.extend(("Resource alert", alert) for alert in resource_alert.get("alerts", []))
     for label, value in status_rows:
-        _append_text_row(status_sheet, [label, value])
+        _append_text_row(status_sheet, [label, value], review=review_layout)
     status_sheet["A1"].font = HEADER_FONT
     status_sheet["A1"].fill = HEADER_FILL
     status_sheet["B1"].fill = FILL_RED if failed or issues else FILL_GREEN

@@ -68,8 +68,12 @@ python work_program_generator.py --demo --xlsx-layout review --output outputs/re
 
 The workbook contains **Summary**, **Work Program**, **Resource Summary** and
 **Quality Alerts**. Summary identifies the draft, generation, input digests and
-coverage. Work Program includes the required skill, any proposed CAAT approach
-and a pointer into the committed report JSON. Quality Alerts lists recorded
+coverage. It shows planned test steps, estimated and available hours, and the
+count of steps with a proposed CAAT. Work Program uses blue for design, green
+for effectiveness and purple for an effectiveness step with a CAAT proposal.
+It includes the skill, proposed approach and a pointer into the committed JSON.
+The resource sheet shows each auditor's assigned and available hours with the
+existing OK/OVERRUN status. Quality Alerts lists recorded
 generation problems, test-design flags and resource alerts with exact report
 pointers and suggested reviewer actions. Control-specific rows also identify
 the RCM occurrence and request. A completed generation still requires auditor
@@ -80,8 +84,10 @@ the Excel view within the same publication. Repeat `--xlsx-layout review`
 when resuming a provider run if the new workbook should use this layout. Use
 `--verify-publication --output outputs/review.json` to locate the matching
 JSON and workbook. The option covers export of the existing validated plan,
-including incomplete drafts. Word export, Excel input and seniority review
-require separate implementation.
+including incomplete drafts. Numbers Excel cannot represent exactly are stored
+as text. Overlong text is marked as an excerpt and the full value is in the
+committed report. Word export, Excel input, seniority review and underutilisation
+criteria require separate implementation.
 
 Thank you to Floris for specifying the workbook views. This follow-up was
 prepared with AI assistance for the SAAF symposium on 8 December 2026,
