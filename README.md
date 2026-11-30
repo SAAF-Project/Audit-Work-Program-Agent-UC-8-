@@ -122,6 +122,57 @@ prepared with AI assistance for the SAAF symposium on 8 December 2026,
 without prior individual coordination. This repository's table layout is an
 implementation contract for UC8.
 
+## Optional auditor assignment policy
+
+Use `--assignment-policy JSON` to apply a methodology and risk matrix. For an
+offline example, the policy demo uses a separate synthetic roster with seniority:
+
+```sh
+python work_program_generator.py --demo \
+  --assignment-policy examples/synthetic/assignment-policy.json \
+  --xlsx-layout review --output outputs/policy-demo.json
+```
+
+### Policy fields
+
+| Field | Contract |
+|---|---|
+| `format` | Required. `saaf.uc8.assignment-policy/v1`. |
+| `default_minimum_seniority` | Required. `junior`, `senior`, `manager` or `specialist`. Manager and specialist have the same rank. |
+| `rules` | Required array. Each rule has a unique `methodology` and `risk_rating` pair, a `minimum_seniority` and optionally `one_of_skills` (an array of skill tags). An omitted or empty skill array adds no skill restriction. |
+| `minimum_utilisation_percent` | Optional integer from 0 to 100. Below-threshold assignments receive the advisory `UNDERUTILISED` status when available hours are positive. Exact equality satisfies the threshold. |
+
+Use `inquiry`, `observation`, `inspection`, `re-performance` or `analytical`
+(`analytical procedure` is an alias) and `low`, `medium` or `high` for the
+inherent risk rating from the RCM. Values and skill tags are compared after
+trimming and case folding. For a recognised pair without a rule, UC8 uses
+`default_minimum_seniority`. With a policy, every JSON auditor or Excel roster
+row must supply `seniority`. A matching requested skill tag is mandatory, along
+with the minimum seniority and at least one of any additional rule skill tags.
+Unknown or compound methodologies and tasks without an eligible auditor remain
+unassigned. `ASSIGNMENT_POLICY_GAP` identifies each affected control occurrence,
+and its resource alerts identify the unassigned steps and reasons.
+
+UC8 selects the eligible auditor with the most remaining hours, using roster
+order on ties. The existing capacity overrun remains a resource alert. With no
+policy supplied, UC8 uses the existing skill and capacity matching. A policy
+without a utilisation threshold produces no underutilisation check.
+
+The tracked sample reproduces the ten rules and seniority ranks in Floris
+Stokkers' work-program plan (§6). Its 50% utilisation threshold is for the
+synthetic demo only. Use an approved engagement policy for real planning.
+Supervisor and oversight overrides remain open for agreement on who may
+approve a reassignment and how approval is evidenced.
+
+The JSON report, log and batch checkpoint bind the supplied file's exact bytes
+as `assignment_policy_sha256`. Markdown, Excel and Word include this digest.
+To resume a provider run, supply the same policy with unchanged bytes. The
+policy is applied locally after task generation and stays out of the task prompt.
+
+Thank you to Floris Stokkers for specifying the deterministic matching matrix.
+This follow-up was prepared with AI assistance for the SAAF symposium on
+8 December 2026, without prior individual coordination.
+
 ## Output contracts
 
 | Artifact | Contents |
@@ -150,7 +201,8 @@ count of steps with a proposed CAAT tool or approach. Work Program uses blue for
 for effectiveness and purple for an effectiveness step with a CAAT proposal.
 It includes the skill, proposed approach and a pointer into the committed JSON.
 The resource sheet shows each auditor's assigned and available hours with the
-existing OK/OVERRUN status. Quality Alerts lists recorded
+existing OK/OVERRUN status. With an explicit utilisation threshold, it also
+shows the advisory UNDERUTILISED status. Quality Alerts lists recorded
 generation problems, test-design flags and resource alerts with exact report
 pointers and suggested reviewer actions. Control-specific rows also identify
 the RCM occurrence and request. A completed generation still requires auditor
@@ -163,8 +215,7 @@ when resuming a provider run if the new workbook should use this layout. Use
 JSON and workbook. The option covers export of the existing validated plan,
 including incomplete drafts. Numbers Excel cannot represent exactly are stored
 as text. Overlong text is marked as an excerpt and the full value is in the
-committed report. Seniority review and underutilisation
-criteria require separate implementation.
+committed report.
 
 Thank you to Floris for specifying the workbook views. This follow-up was
 prepared with AI assistance for the SAAF symposium on 8 December 2026,
@@ -239,8 +290,8 @@ The [SAAF plan mapping change](https://github.com/SAAF-Project/SAAF-Project/pull
 keeps Inge Garretsen's primary UC8 plan and links the related proposals by
 Frank van Dissel and Lauren Browne, and by Floris Stokkers. The RCM Rangers
 workflow remains a separate plan. This repository is the shared destination
-for the tested RCM-to-work-program functionality. Seniority and
-underutilisation review, validated CAAT selection and the UC9
+for the tested RCM-to-work-program functionality. Supervisor and
+oversight approval, validated CAAT selection and the UC9
 review flow remain separate acceptance items.
 
 ## Tests, dependencies and CI

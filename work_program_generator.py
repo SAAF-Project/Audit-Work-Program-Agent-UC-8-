@@ -31,6 +31,10 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 import contracts
+from assignment_policy import (
+    ASSIGNMENT_POLICY_GAP, AssignmentPolicy, allocate, calculate_hours, check_resource_totals,
+    parse_policy, validate_roster,
+)
 from batch_state import BatchCheckpoint, valid_batch_id
 from provider_batches import AnthropicBatches, BatchProtocolError
 from publication import Publication, artifact_paths
@@ -419,6 +423,7 @@ def parse_batch_response(response, custom_id):
 # ---------------------------------------------------------------------------
 
 SUFFICIENCY_FLAGS = {
+    ASSIGNMENT_POLICY_GAP: "At least one test step could not be assigned under the supplied policy",
     "INQUIRY_ONLY": (
         "All ToE steps use inquiry as sole method for a High- or Key-significance risk"
     ),
@@ -563,26 +568,8 @@ def sufficiency_check(entry: dict, significance: str, scope_period: str | None =
 # ---------------------------------------------------------------------------
 
 def distribute_assignments(work_program: list[dict], auditors: list[dict]) -> None:
-    """
-    Assign auditors to all test steps across the full work program, weighted by
-    available_hours. Each step is assigned to the auditor with the matching skill
-    and most remaining capacity across all skills. Mutates assigned_to in-place.
-    """
-    remaining = {auditor["name"]: Decimal(str(auditor["available_hours"])) for auditor in auditors}
-    skills_by_name = {
-        auditor["name"]: {skill.strip().casefold() for skill in auditor["skills"]}
-        for auditor in auditors
-    }
-    for entry in work_program:
-        if "error" in entry:
-            continue
-        for step in [entry["test_of_design"], *entry["tests_of_effectiveness"]]:
-            skill = step["skill_required"].strip().casefold()
-            matching = [name for name, skills in skills_by_name.items() if skill in skills]
-            chosen = max(matching, key=remaining.__getitem__, default=None)
-            step["assigned_to"] = chosen
-            if chosen is not None:
-                remaining[chosen] -= Decimal(str(step["estimated_hours"]))
+    """Keep the original in-process assignment interface for policy-free callers."""
+    allocate(work_program, auditors)
 
 
 # ---------------------------------------------------------------------------
@@ -628,47 +615,6 @@ def check_assignment_independence(work_program: list[dict]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Resource totals and alerts (GIAS 13.5)
-# ---------------------------------------------------------------------------
-
-def calculate_hours(entry: dict) -> dict[str, Decimal]:
-    """Return exact decimal totals for the assigned steps in one entry."""
-    if "error" in entry:
-        return {}
-    totals: dict[str, Decimal] = {}
-    for step in [entry["test_of_design"], *entry["tests_of_effectiveness"]]:
-        name = step["assigned_to"]
-        if name is not None:
-            totals[name] = totals.get(name, Decimal(0)) + Decimal(str(step["estimated_hours"]))
-    return totals
-
-
-def check_resource_totals(work_program: list[dict], auditors: list[dict]) -> dict:
-    """Aggregate all assignments and compare hours without binary float drift."""
-    aggregated: dict[str, Decimal] = {}
-    for entry in work_program:
-        for name, hours in calculate_hours(entry).items():
-            aggregated[name] = aggregated.get(name, Decimal(0)) + hours
-    alerts = []
-    summary = []
-    for auditor in auditors:
-        name = auditor["name"]
-        assigned = aggregated.get(name, Decimal(0))
-        available = Decimal(str(auditor["available_hours"]))
-        delta = assigned - available
-        summary.append({
-            "auditor": name,
-            "assigned_hours": float(assigned),
-            "available_hours": auditor["available_hours"],
-            "status": "OVERRUN" if delta > 0 else "OK",
-            "delta": float(delta),
-        })
-        if delta > 0:
-            alerts.append(f"{name}: {assigned}h assigned vs {available}h available (+{delta}h overrun)")
-    return {"resource_summary": summary, "alerts": alerts}
-
-
-# ---------------------------------------------------------------------------
 # Markdown output
 # ---------------------------------------------------------------------------
 
@@ -703,6 +649,8 @@ def to_markdown(work_program: list[dict], resource_alert: dict, run: dict | None
         lines.append(f"RCM SHA-256: `{provenance['rcm_sha256']}`  ")
         if context_digest := provenance.get("rcm_context_sha256"):
             lines.append(f"RCM context SHA-256: `{context_digest}`  ")
+        if policy_digest := provenance.get("assignment_policy_sha256"):
+            lines.append(f"Assignment policy SHA-256: `{policy_digest}`  ")
         lines += [
             f"Resource directory SHA-256: `{provenance['resources_sha256']}`  ",
             f"Digest basis: `{provenance['digest_basis']}`",
@@ -778,7 +726,7 @@ def to_markdown(work_program: list[dict], resource_alert: dict, run: dict | None
     # Resource summary
     lines += ["---", "## Resource Summary", ""]
     for row in resource_alert.get("resource_summary", []):
-        status_icon = "🔴" if row["status"] == "OVERRUN" else "🟢"
+        status_icon = {"OVERRUN": "🔴", "UNDERUTILISED": "🟡"}.get(row["status"], "🟢")
         lines.append(
             f"{status_icon} **{row['auditor']}**: {row['assigned_hours']}h assigned / "
             f"{row['available_hours']}h available (delta: {row['delta']}h)"
@@ -800,6 +748,7 @@ HEADER_FONT = Font(bold=True, color="FFFFFF")
 WRAP_TOP = Alignment(wrap_text=True, vertical="top")
 FILL_GREEN = PatternFill("solid", fgColor="C6EFCE")
 FILL_RED = PatternFill("solid", fgColor="FFC7CE")
+FILL_YELLOW = PatternFill("solid", fgColor="FFEB9C")
 REVIEW_DESIGN_FILL = PatternFill("solid", fgColor="DCE9F9")
 REVIEW_EFFECTIVENESS_FILL = PatternFill("solid", fgColor="DBEFDF")
 REVIEW_CAAT_FILL = PatternFill("solid", fgColor="E8E0F5")
@@ -841,6 +790,7 @@ def _append_text_row(sheet, values: list, *, review: bool = False) -> None:
 
 
 QUALITY_FOLLOW_UP = {
+    ASSIGNMENT_POLICY_GAP: "Review the resource alert and arrange a qualified auditor for the unassigned step.",
     "INQUIRY_ONLY": "Review whether the planned work includes an appropriate corroborating procedure.",
     "EVIDENCE_MISSING": "Identify the evidence source for the affected test step.",
     "SAMPLE_TOO_SMALL": "Review the proposed sample and document its rationale.",
@@ -885,8 +835,9 @@ def _add_quality_alerts(workbook, work_program, resource_alert, issues) -> int:
                 "Resolve the failed request before planning tests for this control.",
             ], review=True)
         for flag_index, flag in enumerate(entry.get("sufficiency_flags", [])):
+            category = "Resources" if flag == ASSIGNMENT_POLICY_GAP else "Test design"
             _append_text_row(sheet, [
-                "Test design", flag, *keys, f"{pointer}/sufficiency_flags/{flag_index}", None,
+                category, flag, *keys, f"{pointer}/sufficiency_flags/{flag_index}", None,
                 QUALITY_FOLLOW_UP.get(flag, "Review the flagged test design before fieldwork."),
             ], review=True)
     for index, alert in enumerate(resource_alert.get("alerts", [])):
@@ -1034,12 +985,14 @@ def to_excel(
             row_data["status"],
             row_data["delta"],
         ], review=review_layout)
-        fill = FILL_RED if row_data["status"] == "OVERRUN" else FILL_GREEN
+        fill = {"OVERRUN": FILL_RED, "UNDERUTILISED": FILL_YELLOW}.get(row_data["status"], FILL_GREEN)
         for cell in ws2[ws2.max_row]:
             cell.fill = fill
 
     for col, width in zip("ABCDE", [22, 15, 15, 10, 10]):
         ws2.column_dimensions[col].width = width
+    if run.get("input_provenance", {}).get("assignment_policy_sha256"):
+        ws2.column_dimensions["D"].width = 18
     ws2.freeze_panes = "A2"
 
     status_sheet = wb.create_sheet("Summary" if review_layout else "Run Status", 0)
@@ -1060,6 +1013,8 @@ def to_excel(
     ]
     if context_digest := provenance.get("rcm_context_sha256"):
         status_rows.append(("RCM context SHA-256", context_digest))
+    if policy_digest := provenance.get("assignment_policy_sha256"):
+        status_rows.append(("Assignment policy SHA-256", policy_digest))
     if review_layout:
         alerts = _add_quality_alerts(wb, work_program, resource_alert, issues)
         planned = [entry for entry in work_program if "error" not in entry]
@@ -1264,11 +1219,19 @@ def call_demo_batch(controls: list[dict], auditors: list[dict]) -> tuple[dict, d
 def generate_work_program(
     rcm_data: dict, auditors: list[dict], *, mode: str = "provider", input_provenance: dict | None = None,
     checkpoint: BatchCheckpoint | None = None, office_locations: dict[tuple[str, str], str] | None = None,
+    assignment_policy: AssignmentPolicy | None = None,
 ) -> dict:
     contracts.validate_inputs(rcm_data, auditors)
+    validate_roster(auditors, assignment_policy)
     if mode not in {"provider", "demo"}:
         raise ValueError(f"Unknown run mode: {mode!r}")
     provenance = input_provenance or contracts.canonical_fingerprints(rcm_data, auditors)
+    if (assignment_policy is not None) != ("assignment_policy_sha256" in provenance):
+        raise ValueError("An assignment policy requires its exact source SHA-256 in input provenance.")
+    if assignment_policy is not None:
+        digest = provenance["assignment_policy_sha256"]
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError("Invalid assignment policy SHA-256 in input provenance.")
     controls = flatten_rcm(rcm_data, office_locations)
     scope = "Jan-Dec 2025" if mode == "demo" else AUDIT_SCOPE_PERIOD
     if not scope.strip():
@@ -1303,16 +1266,18 @@ def generate_work_program(
             }
         work_program.append(entry)
 
-    distribute_assignments(work_program, auditors)
+    policy_alerts = allocate(work_program, auditors, assignment_policy)
     check_assignment_independence(work_program)
-    resource_alert = check_resource_totals(work_program, auditors)
-    for entry in work_program:
-        if "error" in entry:
-            continue
-        steps = [entry["test_of_design"], *entry["tests_of_effectiveness"]]
-        unassigned = [step["skill_required"] for step in steps if step["assigned_to"] is None]
-        if unassigned:
-            resource_alert["alerts"].append(f"{entry['control_id']}: unassigned skills {', '.join(unassigned)}")
+    resource_alert = check_resource_totals(work_program, auditors, assignment_policy)
+    resource_alert["alerts"].extend(policy_alerts)
+    if assignment_policy is None:
+        for entry in work_program:
+            if "error" in entry:
+                continue
+            steps = [entry["test_of_design"], *entry["tests_of_effectiveness"]]
+            unassigned = [step["skill_required"] for step in steps if step["assigned_to"] is None]
+            if unassigned:
+                resource_alert["alerts"].append(f"{entry['control_id']}: unassigned skills {', '.join(unassigned)}")
     failed = failed_control_ids(work_program)
     failed_requests = [request_id(entry) for entry in work_program if "error" in entry]
     status = "incomplete" if failed_requests or issues else "complete"
@@ -1390,6 +1355,8 @@ def main() -> None:
     parser.add_argument("--rcm-context", type=Path, metavar="JSON",
                         help="Use a matching UC7 v2 JSON source with an Excel or Word RCM")
     parser.add_argument("--resources", help="Auditor resource directory JSON or .xlsx (default: Input/resource_directory.json)")
+    parser.add_argument("--assignment-policy", type=Path, metavar="JSON",
+                        help="Apply an explicit methodology, seniority and skill policy to auditor assignments")
     parser.add_argument("--output", default="outputs/work_program.json", help="Output path for the work program JSON")
     parser.add_argument("--demo", action="store_true", help="Use the bundled synthetic inputs and answers without an API")
     parser.add_argument("--resume", action="store_true", help="Retrieve the known provider batch for this output and inputs")
@@ -1402,7 +1369,8 @@ def main() -> None:
                            help="Export a verified planning draft to a new Word file")
     args = parser.parse_args()
     if args.verify_publication or args.export_word is not None:
-        if args.demo or args.resume or args.rcm or args.rcm_context is not None or args.resources or args.xlsx_layout:
+        if (args.demo or args.resume or args.rcm or args.rcm_context is not None or args.resources
+                or args.xlsx_layout or args.assignment_policy is not None):
             parser.error("--verify-publication and --export-word can only be combined with --output")
         try:
             publication = Publication(artifact_paths(Path(args.output)))
@@ -1426,7 +1394,10 @@ def main() -> None:
 
     demo = Path(__file__).resolve().parent / "examples" / "synthetic"
     rcm_path = demo / "rcm.json" if args.demo else Path(args.rcm or "Input/rcm_output.json")
-    resources_path = demo / "resources.json" if args.demo else Path(args.resources or "Input/resource_directory.json")
+    if args.demo:
+        resources_path = demo / ("assignment-policy-resources.json" if args.assignment_policy is not None else "resources.json")
+    else:
+        resources_path = Path(args.resources or "Input/resource_directory.json")
     office_rcm = rcm_path.suffix.casefold() in {".xlsx", ".docx"}
     if args.rcm_context is not None and not office_rcm:
         parser.error("--rcm-context requires --rcm with an .xlsx or .docx file in a provider run")
@@ -1458,6 +1429,13 @@ def main() -> None:
             require_matching_rcm(rcm_data, context_rcm)
             rcm_data = context_rcm
             protected += (args.rcm_context,)
+        policy = None
+        policy_bytes = None
+        if args.assignment_policy is not None:
+            policy_bytes = args.assignment_policy.read_bytes()
+            policy = parse_policy(contracts.strict_json(policy_bytes.decode("utf-8")))
+            validate_roster(auditors, policy)
+            protected += (args.assignment_policy,)
         paths = output_paths(Path(args.output), protected)
         journal = checkpoint_directory(paths["json"], protected)
         if args.demo and journal.exists():
@@ -1483,9 +1461,11 @@ def main() -> None:
                 mode="demo" if args.demo else "provider",
                 input_provenance=contracts.fingerprints(
                     rcm_bytes, resources_bytes, "file_bytes", context_bytes=context_bytes,
+                    assignment_policy_bytes=policy_bytes,
                 ),
                 checkpoint=checkpoint,
                 office_locations=office_locations,
+                assignment_policy=policy,
             )
             if args.xlsx_layout:
                 generation = write_outputs(result, paths, xlsx_layout=args.xlsx_layout)

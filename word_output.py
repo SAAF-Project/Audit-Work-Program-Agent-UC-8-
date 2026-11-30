@@ -79,6 +79,7 @@ def _write_document(snapshot: VerifiedPublication, target: Path) -> None:
     if context_digest := provenance.get("rcm_context_sha256"):
         _field(document, "RCM context SHA-256", context_digest)
     _field(document, "Resource directory SHA-256", provenance["resources_sha256"])
+    _field(document, "Assignment policy SHA-256", provenance.get("assignment_policy_sha256"))
     _field(document, "Input digest basis", provenance["digest_basis"])
     if report["batch_issues"]:
         document.add_heading("Generation issues", level=1)

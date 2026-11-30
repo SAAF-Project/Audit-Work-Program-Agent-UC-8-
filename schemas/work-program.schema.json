@@ -52,6 +52,9 @@
         "resources_sha256": {
           "$ref": "#/definitions/sha256"
         },
+        "assignment_policy_sha256": {
+          "$ref": "#/definitions/sha256"
+        },
         "digest_basis": {
           "enum": [
             "file_bytes",
@@ -103,7 +106,8 @@
               "status": {
                 "enum": [
                   "OK",
-                  "OVERRUN"
+                  "OVERRUN",
+                  "UNDERUTILISED"
                 ]
               },
               "delta": {
@@ -689,6 +693,9 @@
               "$ref": "#/definitions/sha256"
             },
             "resources_sha256": {
+              "$ref": "#/definitions/sha256"
+            },
+            "assignment_policy_sha256": {
               "$ref": "#/definitions/sha256"
             },
             "digest_basis": {
