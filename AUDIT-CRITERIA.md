@@ -88,6 +88,12 @@ Every criterion has an ID and one tag. `[code]` means a program can decide it ex
   Complete and incomplete synthetic CLI runs are checked in
   `tests/test_review_workbook.py`. These checks cover source traceability and
   file consistency. Review of proposed procedures remains a separate decision.
+- [code] **CO-4.12** — The editable Word export is derived from one verified
+  publication and records its generation and report digest. It preserves
+  draft and coverage status, links planned and unprocessed occurrences to
+  their sources, and refuses damaged publications or an existing destination.
+  Complete and incomplete synthetic CLI runs in `tests/test_word_output.py`
+  verify the document and the unchanged source publication.
 
 ## 4. Good output / never do
 

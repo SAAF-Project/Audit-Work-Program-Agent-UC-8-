@@ -86,13 +86,34 @@ when resuming a provider run if the new workbook should use this layout. Use
 JSON and workbook. The option covers export of the existing validated plan,
 including incomplete drafts. Numbers Excel cannot represent exactly are stored
 as text. Overlong text is marked as an excerpt and the full value is in the
-committed report. Word export, Excel input, seniority review and underutilisation
+committed report. Excel input, seniority review and underutilisation
 criteria require separate implementation.
 
 Thank you to Floris for specifying the workbook views. This follow-up was
 prepared with AI assistance for the SAAF symposium on 8 December 2026,
 without prior individual coordination. It builds on the original UC8
 work-program contribution and keeps the existing output available.
+
+### Editable Word export
+
+After generating a work program, export the current verified publication:
+
+```sh
+python work_program_generator.py --demo --output outputs/review.json
+python work_program_generator.py --output outputs/review.json --export-word outputs/review.docx
+```
+
+The export verifies the published four-file set before rendering. It reads the
+exact committed JSON, makes no model call and leaves the publication intact.
+Choose a new `.docx` filename in an existing folder. The editable document
+identifies the planning draft, generation, JSON digest, unprocessed controls
+and RCM references. It includes planned procedures, recorded issues and
+resource assignments. The JSON receipt includes the source generation, source
+digest and Word file digest. Auditor and CAE review are still required.
+
+Thank you to Floris Stokkers and the RCM Rangers for the Word export proposals.
+This follow-up was prepared with AI assistance for the SAAF symposium on
+8 December 2026, without prior individual coordination.
 
 ### Publication and recovery
 
@@ -141,8 +162,8 @@ keeps Inge Garretsen's primary UC8 plan and links the related proposals by
 Frank van Dissel and Lauren Browne, and by Floris Stokkers. The RCM Rangers
 workflow remains a separate plan. This repository is the shared destination
 for the tested RCM-to-work-program functionality. Native Excel/Word intake,
-the full proposed workbook layout, Word export, validated CAAT selection and
-the UC9 review flow remain separate acceptance items.
+seniority and underutilisation review, validated CAAT selection and the UC9
+review flow remain separate acceptance items.
 
 ## Tests, dependencies and CI
 

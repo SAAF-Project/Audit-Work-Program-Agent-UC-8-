@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+from dataclasses import dataclass
 from pathlib import Path
 import re
 from shutil import copyfile
@@ -20,6 +21,13 @@ FILENAMES = {
 }
 GENERATION = re.compile(r"g-[0-9a-f]{32}")
 MANIFEST = ".uc8-commit.json"
+
+
+@dataclass(frozen=True)
+class VerifiedPublication:
+    paths: dict[str, Path]
+    report: dict
+    report_sha256: str
 
 
 def artifact_paths(output: Path) -> dict[str, Path]:
@@ -112,6 +120,10 @@ class Publication:
 
     def verified_paths(self) -> dict[str, Path]:
         """Pin current once and verify the immutable set before returning paths."""
+        return self.verified_snapshot().paths
+
+    def verified_snapshot(self) -> VerifiedPublication:
+        """Return the report parsed from the same bytes whose digest was verified."""
         generation = self.validate_layout()
         if generation is None:
             raise ValueError("No verified generation has been published.")
@@ -119,14 +131,23 @@ class Publication:
         if metadata["legacy"]:
             raise ValueError("Legacy snapshot retained. A verified generation has not been published.")
         paths = {kind: generation / filename for kind, filename in FILENAMES.items()}
+        parsed = {}
         for kind, path in paths.items():
-            if path.is_symlink() or not path.is_file() or sha256(path) != metadata["artifacts"][kind]:
+            if path.is_symlink() or not path.is_file():
                 raise ValueError(f"Publication artifact failed verification: {kind}")
-        report = strict_json(paths["json"].read_bytes())
+            expected = metadata["artifacts"][kind]
+            if kind in ("json", "log"):
+                raw = path.read_bytes()
+                if hashlib.sha256(raw).hexdigest() != expected:
+                    raise ValueError(f"Publication artifact failed verification: {kind}")
+                parsed[kind] = strict_json(raw)
+            elif sha256(path) != expected:
+                raise ValueError(f"Publication artifact failed verification: {kind}")
+        report = parsed["json"]
         validate_work_program(report)
-        if report.get("publication_generation") != generation.name or strict_json(paths["log"].read_bytes()) != report["run_log"]:
+        if report.get("publication_generation") != generation.name or parsed["log"] != report["run_log"]:
             raise ValueError("Publication trace is inconsistent with the committed generation.")
-        return paths
+        return VerifiedPublication(paths, report, metadata["artifacts"]["json"])
 
     def _stage_generation(self, write, *, legacy=False) -> Path:
         destination = self.generations / f"g-{uuid4().hex}"

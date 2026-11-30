@@ -6,7 +6,9 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 
+from docx import Document
 from jsonschema import Draft7Validator
 import openpyxl
 import pytest
@@ -53,7 +55,7 @@ def producer_export(tmp_path_factory):
     return raw, data, validator
 
 
-def test_producer_export_transfers_each_occurrence(tmp_path, monkeypatch, producer_export):
+def test_producer_export_transfers_each_occurrence(tmp_path, monkeypatch, capsys, producer_export):
     raw, data, _ = producer_export
     run = NativeBatch(tmp_path, monkeypatch, rcm=data, auditors=load_json(DEMO / "resources.json"))
     run.rcm.write_bytes(raw)
@@ -105,6 +107,20 @@ def test_producer_export_transfers_each_occurrence(tmp_path, monkeypatch, produc
         assert summary["RCM SHA-256"] == report["input_provenance"]["rcm_sha256"]
     finally:
         workbook.close()
+    word = tmp_path / "draft.docx"
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "argv", ["uc8", "--output", str(run.output), "--export-word", str(word)])
+    uc8.main()
+    receipt = json.loads(capsys.readouterr().out)
+    assert receipt["source_generation"] == report["publication_generation"]
+    assert receipt["source_report_sha256"] == hashlib.sha256(paths["json"].read_bytes()).hexdigest()
+    assert receipt["docx_sha256"] == hashlib.sha256(word.read_bytes()).hexdigest()
+    paragraphs = [paragraph.text for paragraph in Document(word).paragraphs]
+    assert "PLANNING DRAFT" in paragraphs
+    assert f"RCM SHA-256 {hashlib.sha256(raw).hexdigest()}" in paragraphs
+    assert [value.removeprefix("RCM path ") for value in paragraphs if value.startswith("RCM path ")] == [
+        row["source"]["rcm_pointer"] for row in report["work_program"]
+    ]
     print(f"Source revision {os.environ['SAAF_RCM_REVISION']}: {len(data['risks'])} risks, {len(expected)} transferred occurrences")
 
 

@@ -1374,17 +1374,27 @@ def main() -> None:
     parser.add_argument("--resume", action="store_true", help="Retrieve the known provider batch for this output and inputs")
     parser.add_argument("--xlsx-layout", choices=("standard", "review"),
                         help="Use the standard workbook (default) or the four-sheet review layout")
-    parser.add_argument("--verify-publication", action="store_true", help="Verify and print the pinned paths of a published set")
+    read_only = parser.add_mutually_exclusive_group()
+    read_only.add_argument("--verify-publication", action="store_true",
+                           help="Verify and print the pinned paths of a published set")
+    read_only.add_argument("--export-word", type=Path, metavar="DOCX",
+                           help="Export a verified planning draft to a new Word file")
     args = parser.parse_args()
-    if args.verify_publication:
+    if args.verify_publication or args.export_word is not None:
         if args.demo or args.resume or args.rcm or args.resources or args.xlsx_layout:
-            parser.error("--verify-publication uses only --output")
+            parser.error("--verify-publication and --export-word can only be combined with --output")
         try:
-            pinned = Publication(artifact_paths(Path(args.output))).verified_paths()
-            report = contracts.strict_json(pinned["json"].read_bytes())
-            print(json.dumps({"run_status": report["run_status"], "artifacts": {
-                kind: str(path.resolve()) for kind, path in pinned.items()
-            }}, indent=2))
+            publication = Publication(artifact_paths(Path(args.output)))
+            if args.verify_publication:
+                snapshot = publication.verified_snapshot()
+                receipt = {"run_status": snapshot.report["run_status"], "artifacts": {
+                    kind: str(path.resolve()) for kind, path in snapshot.paths.items()
+                }}
+            else:
+                from word_output import export_word
+
+                receipt = export_word(publication, args.export_word)
+            print(json.dumps(receipt, indent=2))
         except (OSError, ValueError) as exc:
             sys.exit(f"ERROR: {exc}")
         return
