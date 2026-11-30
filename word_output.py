@@ -96,8 +96,15 @@ def _write_document(snapshot: VerifiedPublication, target: Path) -> None:
             _field(document, "Unprocessed control", entry["error"])
             _field(document, "Report JSON pointer", f"{pointer}/error")
             continue
-        _field(document, "Control description", entry["control"])
-        _field(document, "Objective", entry.get("control_objective"))
+        for label, key in (
+            ("Risk", "risk"),
+            ("Significance", "significance"),
+            ("Control description", "control"),
+            ("Objective", "control_objective"),
+            ("Control owner", "control_owner"),
+            ("Control frequency", "control_frequency"),
+        ):
+            _field(document, label, entry.get(key) or "Not recorded")
         _field(document, "Sufficiency flags", ", ".join(entry["sufficiency_flags"]))
         _step(document, "Test of design", entry["test_of_design"], f"{pointer}/test_of_design")
         for step_index, step in enumerate(entry["tests_of_effectiveness"]):
@@ -124,8 +131,12 @@ def export_word(publication: Publication, destination: Path) -> dict[str, str]:
     if destination.suffix.lower() != ".docx":
         raise ValueError("--export-word must name a .docx file.")
     parent = destination.parent.resolve(strict=True)
-    if not parent.is_dir() or any(part.endswith((".uc8-batch", ".uc8-publication")) for part in parent.parts):
-        raise ValueError("Choose an existing directory outside UC8 checkpoints and publications.")
+    components = [part.casefold() for part in parent.parts]
+    if not parent.is_dir() or any(
+        part == ".uc8-run.lock" or part.endswith((".uc8-batch", ".uc8-publication"))
+        for part in components
+    ):
+        raise ValueError("Choose an existing directory outside UC8 checkpoints, publications and run locks.")
     destination = parent / destination.name
     if destination.exists() or destination.is_symlink():
         raise ValueError("The Word export requires a new output file.")

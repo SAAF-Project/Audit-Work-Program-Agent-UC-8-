@@ -10,6 +10,8 @@ from docx import Document
 import pytest
 
 from publication import Publication, artifact_paths
+from test_contracts import DEMO, load_json
+from test_native_batch import NativeBatch, provider_row
 from test_review_workbook import run_demo
 import word_output
 import work_program_generator as wpg
@@ -84,6 +86,15 @@ def test_word_draft_is_bound_to_verified_report(tmp_path, monkeypatch, capsys, i
             assert f"Unprocessed control {entry['error']}" in values
             expected_pointers.append(f"/work_program/{index}/error")
             continue
+        for label, key in (
+            ("Risk", "risk"),
+            ("Significance", "significance"),
+            ("Control description", "control"),
+            ("Objective", "control_objective"),
+            ("Control owner", "control_owner"),
+            ("Control frequency", "control_frequency"),
+        ):
+            assert f"{label} {entry.get(key) or 'Not recorded'}" in values
         steps = [("test_of_design", entry["test_of_design"])]
         steps.extend((f"tests_of_effectiveness/{n}", step)
                      for n, step in enumerate(entry["tests_of_effectiveness"]))
@@ -105,6 +116,26 @@ def test_word_draft_is_bound_to_verified_report(tmp_path, monkeypatch, capsys, i
 
     assert publication.current.readlink() == pointer
     assert {kind: path.read_bytes() for kind, path in snapshot.paths.items()} == before
+
+
+def test_word_draft_labels_unknown_control_context(tmp_path, monkeypatch):
+    rcm = load_json(DEMO / "rcm.json")
+    control = rcm["risks"][0]["stage2"]["controls"][0]
+    control.update(description=None, control_owner=None, frequency=None)
+    run = NativeBatch(tmp_path, monkeypatch, rcm=rcm)
+    responses = []
+    for candidate in wpg.flatten_rcm(rcm):
+        response = provider_row(candidate["control_id"])
+        if candidate["control_id"] == control["control_id"]:
+            response = provider_row(candidate["control_id"], mutate=lambda reply: reply.update(control_objective=None))
+        responses.append(response)
+    run.run(responses)
+    assert run.report("complete")["work_program"][0]["control_objective"] is None
+    destination = tmp_path / "draft.docx"
+    export(monkeypatch, run.output, destination)
+    paragraphs = [paragraph.text for paragraph in Document(destination).paragraphs]
+    for label in ("Control description", "Control owner", "Control frequency", "Objective"):
+        assert f"{label} Not recorded" in paragraphs
 
 
 def test_word_export_refuses_an_unverified_source(tmp_path, monkeypatch):
@@ -136,8 +167,15 @@ def test_word_export_cannot_overwrite_or_write_into_the_publication(tmp_path, mo
     assert dangling.is_symlink()
     alternate_path = tmp_path / "current"
     alternate_path.symlink_to(publication.current, target_is_directory=True)
-    with pytest.raises(SystemExit, match="outside UC8 checkpoints and publications"):
+    with pytest.raises(SystemExit, match="outside UC8 checkpoints, publications and run locks"):
         export(monkeypatch, output, alternate_path / "draft.docx")
+    for protected_name in (".Report.UC8-Publication", ".REPORT.UC8-BATCH", ".UC8-RUN.LOCK"):
+        protected = tmp_path / "aux" / protected_name / "child"
+        protected.mkdir(parents=True)
+        destination = protected / "draft.docx"
+        with pytest.raises(SystemExit, match="outside UC8 checkpoints, publications and run locks"):
+            export(monkeypatch, output, destination)
+        assert not destination.exists()
 
 
 @pytest.mark.parametrize("failure", ["render", "in-use"])

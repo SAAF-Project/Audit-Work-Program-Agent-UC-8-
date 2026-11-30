@@ -105,7 +105,8 @@ python work_program_generator.py --output outputs/review.json --export-word outp
 
 The export verifies the published four-file set before rendering. It reads the
 exact committed JSON, makes no model call and leaves the publication intact.
-Choose a new `.docx` filename in an existing folder. The editable document
+Choose a new `.docx` filename in an existing folder outside UC8's internal
+directories. The editable document
 identifies the planning draft, generation, JSON digest, unprocessed controls
 and RCM references. It includes planned procedures, recorded issues and
 resource assignments. The JSON receipt includes the source generation, source
