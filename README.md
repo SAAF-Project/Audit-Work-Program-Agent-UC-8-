@@ -1,5 +1,7 @@
 # UC8 — Audit Work Program Agent
 
+> AI assisted with this standards update in preparation for the SAAF symposium on 8 December 2026. The evidence references show what was checked. Maintainer approval and audit assurance are separate decisions.
+
 Part of the Standard Audit Agent Framework (SAAF).
 
 ## What it does
@@ -72,7 +74,39 @@ If all four ordinary legacy files exist at the requested names, their bytes are 
 
 ## SAAF handoffs
 
-[UC7 RCM Builder](https://github.com/SAAF-Project/RCM-Builder) is a file producer. UC8 does not import or run it. A synthetic transfer test validates the producer-shaped input, resolves each UC8 source pointer and joins a test finding to its generated control objective. The control ID alone is sufficient in the unique-control fixture. A shared control also needs its risk or request ID. The finding interface and live UC9 validation remain separate work. Preserve both source files and the recorded hashes when handing off the draft for review.
+[UC7 RCM Builder](https://github.com/SAAF-Project/RCM-Builder) exports RCM 2.0.0 JSON.
+UC8 reads the approved file via `--rcm`, using its own
+[input contract](schemas/uc7-rcm-input.schema.json). The agent installs and runs
+independently. Each draft entry links to its risk, control and exact source
+position. If the same control ID is used across risks, use the risk ID or the
+request ID to identify the occurrence. Keep the source files alongside the
+recorded hashes. The finding interface and live UC9 validation remain open.
+
+### Reproduce the automated handoff
+
+With the UC8 development environment installed, supply a clean, reviewed local
+RCM Builder checkout and a Python from its installed environment. This runs
+the producer on its checked-in synthetic deduplication fixture, then passes the fresh bytes
+to UC8 with an in-memory provider transport. The negative case checks that UC8
+rejects a duplicate within one risk before provider access. It uses no API key
+or live provider. The standard UC8 CI suite runs entirely inside this repository.
+
+```sh
+SAAF_RCM_REPO=/absolute/path/to/RCM-Builder \
+SAAF_RCM_PYTHON=/absolute/path/to/RCM-Builder/.venv/bin/python \
+SAAF_RCM_REVISION=04c6a3ce0894938cef35923a2a5ef94f5dc98554 \
+python -m pytest -q tests/rcm_handoff_check.py
+```
+
+### Related plans
+
+The [SAAF plan mapping change](https://github.com/SAAF-Project/SAAF-Project/pull/168)
+keeps Inge Garretsen's primary UC8 plan and links the related proposals by
+Frank van Dissel and Lauren Browne, and by Floris Stokkers. The RCM Rangers
+workflow remains a separate plan. This repository is the shared destination
+for the tested RCM-to-work-program functionality. Native Excel/Word intake,
+the full proposed workbook layout, Word export, validated CAAT selection and
+the UC9 review flow remain separate acceptance items.
 
 ## Tests, dependencies and CI
 

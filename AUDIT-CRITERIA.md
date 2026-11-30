@@ -1,5 +1,7 @@
 ## Metadata
 
+> AI assisted with this standards update in preparation for the SAAF symposium on 8 December 2026. The evidence references show what was checked. Maintainer approval and audit assurance are separate decisions.
+
 | Field | Value |
 |---|---|
 | Agent | Audit-Work-Program-Agent-UC-8- |
@@ -76,6 +78,9 @@ Every criterion has an ID and one tag. `[code]` means a program can decide it ex
 - [llm] **CO-4.7** — Nothing in the work program states, in words, that a control is effective or ineffective, that exceptions were or were not found, or that a test passed or failed. A `pass_criteria` that says when a test would pass is a plan, not a result.
 - [code] **CO-4.8** — Every `control_id`, `risk_id`, `risk`, `control`, `control_owner`, `control_frequency` and `significance` in the work program equals the value of the RCM entry it was generated for. An answer whose `control_id` differs from the one requested is rejected (the control becomes an error entry, see N-9). Where the model wrote a different value, the RCM value is used and the model's value is kept in `rcm_overrides`, so a changed owner or rating leaves a trace. `control_type` is not covered: the model derives a richer label from several RCM fields and no check uses it.
 
+- [code] **CO-4.9** — Given a fresh synthetic export from the RCM Builder CLI, UC8 produces one draft entry for every source risk/control occurrence. Each entry carries the risk ID, control ID, source pointer and upstream references, and the run records the digest of the exact input bytes. Test: `test_producer_export_transfers_each_occurrence` in `tests/rcm_handoff_check.py`.
+- [code] **CO-4.10** — Given a producer-schema-valid export with a control ID repeated within one risk, UC8 stops before provider access and writes no work program. Test: `test_duplicate_control_is_refused_before_provider` in `tests/rcm_handoff_check.py`.
+
 ## 4. Good output / never do
 
 Every row is a criterion with an ID and one tag, as in section 3. The last column names the section 3 criteria a row overlaps.
@@ -124,6 +129,17 @@ These checks use authored answers or a fake batch client. They exercise the cons
 | CO-2.1, CO-2.2, CO-2.4, CO-3.1 | Invalid tests and invalid sampled populations cannot become planning entries. Fixture tests check the Key inquiry-only case under medium risk, and a missing evidence source on a design step. |
 | CO-4.1, CO-4.2, CO-4.4, CO-4.6, CO-4.8, M-5 | Synthetic regression tests retain source values, bind requests and responses, reject structured pre-fieldwork results, verify exact source digests and resolve each control through its RCM path. Distinct request IDs keep shared controls tied to the correct risks. Missing objectives for described controls fail M-1. The downstream join is a test fixture. |
 | N-8, N-9, N-10 | Tests cover input immutability, artifact collisions, spreadsheet text cells, and incomplete generation across JSON, Markdown, Excel and the log. Batch cases cover missing, duplicate, unexpected, canceled, expired and truncated responses plus interrupted retrieval. Native SDK tests with local HTTP responses cover a missing result URL, malformed success, invalid UTF-8 and an unknown submission outcome. They verify GET-only resume retains verified rows, rejects foreign result sources and remembers contradictory receipts. Process-interruption tests preserve a whole published generation across a hard stop, and the publication verifier rejects altered files. Semantic validation rejects missing or mismatched trace records and counts. |
+
+### RCM Builder handoff, 2026-11-30
+
+CO-4.9 and CO-4.10 use the RCM Builder command to generate a fresh synthetic
+file. UC8 reads the exact bytes through its CLI entry point with an in-memory
+provider transport. The positive test validates occurrence counts, pointers,
+upstream references and the recorded digest. It checks that the deduplicated
+synthetic risk still cites both original records. The negative test uses the same
+export with one duplicate occurrence added. See the reproduction commands under
+[SAAF handoffs](README.md#saaf-handoffs). Model judgement and UC9 acceptance
+remain unassessed.
 
 ### Historical validation
 

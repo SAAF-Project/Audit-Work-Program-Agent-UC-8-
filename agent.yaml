@@ -10,7 +10,9 @@ confirmed: false            # quarterly ownership and mandate confirmation are p
 category: Compliance
 language: Python
 depends_on:
-  - SAAF-Project/RCM-Builder   # UC7 v2 RCM JSON handoff; no runtime checkout or import
+  # UC7 writes RCM 2.0.0 JSON. UC8 reads the approved file with --rcm.
+  # Acceptance test: tests/rcm_handoff_check.py. See README for pinned revisions.
+  - SAAF-Project/RCM-Builder
 tags: [audit, work-program, gias, uc8, anthropic]
 open_slots: 0
 description: Turns a UC7 risk-control matrix into a GIAS 13.5/13.6 work program (test of design, tests of effectiveness, sufficiency flags and auditor assignments) as JSON, Markdown and Excel.
