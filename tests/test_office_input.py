@@ -165,6 +165,8 @@ def _track_word_row_deletion(document, table):
     ("hidden", "hidden rows or columns"),
     ("formatted-excel-hidden", "General or Text cell formatting"),
     ("formatted-hours-hidden", "General or Text cell formatting"),
+    ("formatted-excel-row", "inherited row or column cell styles"),
+    ("formatted-excel-column", "inherited row or column cell styles"),
     ("external", "external relationships"),
     ("multiple-sheets", "one worksheet"),
     ("nonnumeric-hours", "nonnegative numeric value"),
@@ -203,6 +205,10 @@ def test_office_intake_stops_before_provider_and_publication(tmp_path, monkeypat
         mutate_xlsx = lambda sheet: setattr(sheet["C2"], "number_format", ";;;")
     if case == "formatted-hours-hidden":
         mutate_auditors = lambda sheet: setattr(sheet["C3"], "number_format", ";;;")
+    if case == "formatted-excel-row":
+        mutate_xlsx = lambda sheet: setattr(sheet.row_dimensions[2], "number_format", ";;;")
+    if case == "formatted-excel-column":
+        mutate_xlsx = lambda sheet: setattr(sheet.column_dimensions["C"], "number_format", ";;;")
     if case == "external":
         mutate_xlsx = lambda sheet: setattr(sheet["H2"], "hyperlink", "https://example.invalid/ref")
     if case == "multiple-sheets":

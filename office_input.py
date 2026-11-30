@@ -72,6 +72,24 @@ def _check_package(package):
     return types
 
 
+def _check_excel_visibility(sheet):
+    for kind, dimension, style in (("row", "ht", "s"), ("col", "width", "style")):
+        for node in sheet.iter(f"{{{WORKSHEET}}}{kind}"):
+            if node.get("hidden") in {"1", "true"} or float(node.get(dimension, "1")) <= 0:
+                raise ValueError("Excel input must not contain hidden rows or columns.")
+            if node.get(style) not in {None, "0"}:
+                raise ValueError("Excel input must not use inherited row or column cell styles.")
+    sheet_format = sheet.find(f"{{{WORKSHEET}}}sheetFormatPr")
+    if sheet_format is not None and (
+        sheet_format.get("zeroHeight") in {"1", "true"}
+        or float(sheet_format.get("defaultRowHeight", "1")) <= 0
+        or float(sheet_format.get("defaultColWidth", "1")) <= 0
+    ):
+        raise ValueError("Excel input must not contain hidden rows or columns.")
+    if sheet.find(f".//{{{WORKSHEET}}}conditionalFormatting") is not None:
+        raise ValueError("Excel input must not contain conditional formatting.")
+
+
 def _xlsx(raw, sheet_name):
     with ZipFile(BytesIO(raw)) as package:
         types = _check_package(package)
@@ -86,15 +104,7 @@ def _xlsx(raw, sheet_name):
         for kind in ("mergeCell", "f"):
             if sheet_xml.find(f".//{{{WORKSHEET}}}{kind}") is not None:
                 raise ValueError("Excel input must not contain formulas or merged cells.")
-        for kind in ("row", "col"):
-            if any(node.get("hidden") in {"1", "true"}
-                   for node in sheet_xml.iter(f"{{{WORKSHEET}}}{kind}")):
-                raise ValueError("Excel input must not contain hidden rows or columns.")
-        sheet_format = sheet_xml.find(f"{{{WORKSHEET}}}sheetFormatPr")
-        if sheet_format is not None and sheet_format.get("zeroHeight") in {"1", "true"}:
-            raise ValueError("Excel input must not contain hidden rows or columns.")
-        if sheet_xml.find(f".//{{{WORKSHEET}}}conditionalFormatting") is not None:
-            raise ValueError("Excel input must not contain conditional formatting.")
+        _check_excel_visibility(sheet_xml)
     workbook = load_workbook(BytesIO(raw), read_only=True, data_only=False, keep_links=False)
     try:
         if workbook.sheetnames != [sheet_name] or workbook[sheet_name].sheet_state != "visible":
