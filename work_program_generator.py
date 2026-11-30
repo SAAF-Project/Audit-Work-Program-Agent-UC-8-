@@ -20,7 +20,7 @@ import time
 from collections import Counter
 from copy import deepcopy
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 
 import anthropic
@@ -813,8 +813,8 @@ def _review_cell(value):
             return prefix.decode("utf-16-le", errors="ignore") + marker
     elif type(value) in (int, float, Decimal):
         number = Decimal(str(value))
-        if (number.adjusted() > 307 or number.adjusted() < -307
-                or len(number.normalize().as_tuple().digits) > 15):
+        digits = "".join(map(str, number.as_tuple().digits)).rstrip("0")
+        if number.adjusted() > 307 or number.adjusted() < -307 or len(digits) > 15:
             return str(value)
     return value
 
@@ -846,6 +846,20 @@ QUALITY_FOLLOW_UP = {
     "PERIOD_INCOMPLETE": "Compare the proposed population period with the audit scope.",
     "INDEPENDENCE_GAP": "Review evidence independence or add a corroborating procedure.",
 }
+
+
+def _has_caat_proposal(step: dict) -> bool:
+    return any((step.get(field) or "").strip() for field in ("caat_tool", "caat_pseudocode"))
+
+
+def _sum_review_hours(values) -> Decimal:
+    terms = [Decimal(str(value)) for value in values]
+    if not terms:
+        return Decimal(0)
+    span = max(term.adjusted() for term in terms) - min(term.as_tuple().exponent for term in terms)
+    with localcontext() as context:
+        context.prec = max(context.prec, span + 1 + len(str(len(terms))))
+        return sum(terms, Decimal(0))
 
 
 def _add_quality_alerts(workbook, work_program, resource_alert, issues) -> int:
@@ -990,9 +1004,7 @@ def to_excel(
                             f"{entry_pointer}/tests_of_effectiveness/{i - 1}"))
             _append_text_row(ws, row, review=review_layout)
             if review_layout:
-                ws.cell(ws.max_row, column=8).fill = (
-                    REVIEW_CAAT_FILL if (step.get("caat_tool") or "").strip() else REVIEW_EFFECTIVENESS_FILL
-                )
+                ws.cell(ws.max_row, column=8).fill = REVIEW_CAAT_FILL if _has_caat_proposal(step) else REVIEW_EFFECTIVENESS_FILL
 
     col_widths = [12, 45, 10, 12, 22, 14, 12, 16, 45, 16, 45, 45, 10, 22, 45, 16, 12, 14, 35, 36, 32]
     if review_layout:
@@ -1047,14 +1059,14 @@ def to_excel(
         alerts = _add_quality_alerts(wb, work_program, resource_alert, issues)
         planned = [entry for entry in work_program if "error" not in entry]
         steps = [step for entry in planned for step in (entry["test_of_design"], *entry["tests_of_effectiveness"])]
-        estimated = sum(Decimal(str(step["estimated_hours"])) for step in steps)
-        available = sum(Decimal(str(row["available_hours"])) for row in resource_alert.get("resource_summary", []))
+        estimated = _sum_review_hours(step["estimated_hours"] for step in steps)
+        available = _sum_review_hours(row["available_hours"] for row in resource_alert.get("resource_summary", []))
         status_rows.extend([
             ("Controls with proposed tests", len(planned)),
             ("Planned test steps", len(steps)),
             ("Estimated test hours", estimated),
             ("Available hours", available),
-            ("Steps with a proposed CAAT", sum(bool((step.get("caat_tool") or "").strip()) for step in steps)),
+            ("Steps with a proposed CAAT", sum(_has_caat_proposal(step) for step in steps)),
             ("Recorded alerts", alerts),
         ])
     else:

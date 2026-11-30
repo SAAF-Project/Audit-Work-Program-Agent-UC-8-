@@ -73,7 +73,9 @@ def test_review_layout_keeps_source_bound_draft_and_alerts(tmp_path, monkeypatch
         assert summary["Available hours"] == pytest.approx(sum(
             person["available_hours"] for person in report["resource_alert"]["resource_summary"]
         ))
-        assert summary["Steps with a proposed CAAT"] == sum(bool((step.get("caat_tool") or "").strip()) for step in steps)
+        assert summary["Steps with a proposed CAAT"] == sum(
+            bool((step.get("caat_tool") or "").strip() or (step.get("caat_pseudocode") or "").strip()) for step in steps
+        )
 
         observed_tasks = []
         for task in records(workbook["Work Program"]):
@@ -184,24 +186,25 @@ def test_review_layout_keeps_shared_control_occurrences_distinct(tmp_path, monke
         workbook.close()
 
 
-def test_review_layout_keeps_exact_sample_size_and_marks_long_excerpt(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("sample_size", "tool"), [(9007199254740993, "Mock table query"), (10 ** 29 + 1, None)])
+def test_review_layout_keeps_exact_sample_size_and_marks_long_excerpt(tmp_path, monkeypatch, sample_size, tool):
     run = NativeBatch(tmp_path, monkeypatch)
-    sample_size = 9007199254740993
     approach = "a" * 32766 + "😀" + "synthetic tail"
 
     def large(answer):
         step = answer["tests_of_effectiveness"][0]
         step["sampling_approach"]["sample_size"] = sample_size
         step["caat_pseudocode"] = approach
-        step["caat_tool"] = "Mock table query"
+        step["caat_tool"] = tool
 
     run.run([provider_row("C-1", mutate=large), provider_row("C-2")], xlsx_layout="review")
     report = run.report("complete")
     workbook = openpyxl.load_workbook(run.output.with_suffix(".xlsx"))
     try:
         sheet = workbook["Work Program"]
-        target = next(row for row in records(sheet)
-                      if row["Control ID"] == "C-1" and row["Test Type"] == "Effectiveness 1")
+        rendered = records(sheet)
+        row_index, target = next((index, row) for index, row in enumerate(rendered, 2)
+                                 if row["Control ID"] == "C-1" and row["Test Type"] == "Effectiveness 1")
         original = resolve_pointer(report, target["Report JSON pointer"])
         assert original["sampling_approach"]["sample_size"] == sample_size
         assert target["Sample Size"] == str(sample_size)
@@ -210,6 +213,9 @@ def test_review_layout_keeps_exact_sample_size_and_marks_long_excerpt(tmp_path, 
         assert len(excerpt.encode("utf-16-le")) // 2 <= 32767
         assert original["caat_pseudocode"] == approach
         assert any(cell.value == "Design" and cell.fill.fgColor.rgb.endswith("DCE9F9") for cell in sheet["H"])
-        assert any(cell.value == "Effectiveness 1" and cell.fill.fgColor.rgb.endswith("E8E0F5") for cell in sheet["H"])
+        assert sheet[f"H{row_index}"].fill.fgColor.rgb.endswith("E8E0F5")
+        proposed = sum(bool((row["CAAT Tool"] or "").strip() or (row["CAAT Approach"] or "").strip())
+                       for row in rendered)
+        assert dict(workbook["Summary"].values)["Steps with a proposed CAAT"] == proposed
     finally:
         workbook.close()

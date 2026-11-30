@@ -69,7 +69,7 @@ python work_program_generator.py --demo --xlsx-layout review --output outputs/re
 The workbook contains **Summary**, **Work Program**, **Resource Summary** and
 **Quality Alerts**. Summary identifies the draft, generation, input digests and
 coverage. It shows planned test steps, estimated and available hours, and the
-count of steps with a proposed CAAT. Work Program uses blue for design, green
+count of steps with a proposed CAAT tool or approach. Work Program uses blue for design, green
 for effectiveness and purple for an effectiveness step with a CAAT proposal.
 It includes the skill, proposed approach and a pointer into the committed JSON.
 The resource sheet shows each auditor's assigned and available hours with the
