@@ -818,7 +818,67 @@ def _append_text_row(sheet, values: list) -> None:
             cell.data_type = "s"
 
 
-def to_excel(work_program: list[dict], resource_alert: dict, output_path: Path, run: dict | None = None) -> None:
+QUALITY_FOLLOW_UP = {
+    "INQUIRY_ONLY": "Review whether the planned work includes an appropriate corroborating procedure.",
+    "EVIDENCE_MISSING": "Identify the evidence source for the affected test step.",
+    "SAMPLE_TOO_SMALL": "Review the proposed sample and document its rationale.",
+    "POPULATION_NOT_RECONCILED": "Identify the source population and document its reconciliation.",
+    "PERIOD_INCOMPLETE": "Compare the proposed population period with the audit scope.",
+    "INDEPENDENCE_GAP": "Review evidence independence or add a corroborating procedure.",
+}
+
+
+def _add_quality_alerts(workbook, work_program, resource_alert, issues) -> int:
+    sheet = workbook.create_sheet("Quality Alerts")
+    _append_text_row(sheet, [
+        "Category", "Signal", "Risk ID", "Control ID", "Request ID", "RCM Path",
+        "Report JSON pointer", "Detail", "Suggested review action",
+    ])
+    for index, issue in enumerate(issues):
+        _append_text_row(sheet, [
+            "Generation", "Batch issue", None, None, None, None, f"/batch_issues/{index}", issue,
+            "Review the batch log before relying on coverage.",
+        ])
+    for index, entry in enumerate(work_program):
+        source = entry["source"]
+        keys = [entry["risk_id"], entry["control_id"], source["request_id"], source["rcm_pointer"]]
+        pointer = f"/work_program/{index}"
+        if "error" in entry:
+            _append_text_row(sheet, [
+                "Generation", "Unprocessed control", *keys, f"{pointer}/error", entry["error"],
+                "Resolve the failed request before planning tests for this control.",
+            ])
+        for flag_index, flag in enumerate(entry.get("sufficiency_flags", [])):
+            _append_text_row(sheet, [
+                "Test design", flag, *keys, f"{pointer}/sufficiency_flags/{flag_index}", None,
+                QUALITY_FOLLOW_UP.get(flag, "Review the flagged test design before fieldwork."),
+            ])
+    for index, alert in enumerate(resource_alert.get("alerts", [])):
+        _append_text_row(sheet, [
+            "Resources", "Resource alert", None, None, None, None, f"/resource_alert/alerts/{index}", alert,
+            "Review capacity and skills in Resource Summary and Work Program.",
+        ])
+    for cell in sheet[1]:
+        cell.fill = HEADER_FILL
+        cell.font = HEADER_FONT
+        cell.alignment = WRAP_TOP
+    for index, width in enumerate((16, 29, 14, 14, 25, 34, 41, 54, 59), 1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    for row in sheet.iter_rows(min_row=2):
+        for cell in row:
+            cell.alignment = WRAP_TOP
+    sheet.freeze_panes = "C2"
+    sheet.auto_filter.ref = sheet.dimensions
+    return sheet.max_row - 1
+
+
+def to_excel(
+    work_program: list[dict], resource_alert: dict, output_path: Path,
+    run: dict | None = None, *, layout: str = "standard",
+) -> None:
+    if layout not in ("standard", "review"):
+        raise ValueError(f"Unknown Excel layout: {layout}")
+    review_layout = layout == "review"
     run = run or {}
     failed = run.get("failed_request_ids", failed_control_ids(work_program))
     issues = run.get("batch_issues", [])
@@ -836,18 +896,24 @@ def to_excel(work_program: list[dict], resource_alert: dict, output_path: Path, 
         "Population", "Sampling Method", "Sample Size", "CAAT Tool",
         "Sufficiency Flags", "RCM Path", "Request ID",
     ]
+    if review_layout:
+        headers.extend(("Required Skill", "CAAT Approach", "Report JSON pointer"))
     _append_text_row(ws, headers)
     for cell in ws[1]:
         cell.fill = HEADER_FILL
         cell.font = HEADER_FONT
         cell.alignment = WRAP_TOP
 
-    for entry in work_program:
+    for entry_index, entry in enumerate(work_program):
         pointer = entry.get("source", {}).get("rcm_pointer")
         custom_id = entry.get("source", {}).get("request_id")
+        entry_pointer = f"/work_program/{entry_index}"
         if "error" in entry:
-            _append_text_row(ws, [entry.get("control_id"), "", entry.get("risk_id"), "", "", "", "", "ERROR",
-                                  entry.get("error"), *([""] * 10), pointer, custom_id])
+            row = [entry.get("control_id"), "", entry.get("risk_id"), "", "", "", "", "ERROR",
+                   entry.get("error"), *([""] * 10), pointer, custom_id]
+            if review_layout:
+                row.extend((None, None, f"{entry_pointer}/error"))
+            _append_text_row(ws, row)
             continue
 
         flags = ", ".join(entry.get("sufficiency_flags", []))
@@ -862,7 +928,7 @@ def to_excel(work_program: list[dict], resource_alert: dict, output_path: Path, 
         ]
 
         tod = entry.get("test_of_design", {}) or {}
-        _append_text_row(ws, base + [
+        row = base + [
             "Design",
             tod.get("step"),
             tod.get("methodology"),
@@ -874,11 +940,14 @@ def to_excel(work_program: list[dict], resource_alert: dict, output_path: Path, 
             flags,
             pointer,
             custom_id,
-        ])
+        ]
+        if review_layout:
+            row.extend((tod.get("skill_required"), None, f"{entry_pointer}/test_of_design"))
+        _append_text_row(ws, row)
 
         for i, step in enumerate(entry.get("tests_of_effectiveness", []), 1):
             sampling = step.get("sampling_approach", {}) or {}
-            _append_text_row(ws, base + [
+            row = base + [
                 f"Effectiveness {i}",
                 step.get("step"),
                 step.get("methodology"),
@@ -893,9 +962,16 @@ def to_excel(work_program: list[dict], resource_alert: dict, output_path: Path, 
                 "",
                 pointer,
                 custom_id,
-            ])
+            ]
+            if review_layout:
+                row.extend((step.get("skill_required"), step.get("caat_pseudocode"),
+                            f"{entry_pointer}/tests_of_effectiveness/{i - 1}"))
+            _append_text_row(ws, row)
 
     col_widths = [12, 45, 10, 12, 22, 14, 12, 16, 45, 16, 45, 45, 10, 22, 45, 16, 12, 14, 35, 36, 32]
+    if review_layout:
+        col_widths.extend((24, 52, 48))
+        ws.auto_filter.ref = ws.dimensions
     for i, width in enumerate(col_widths, 1):
         ws.column_dimensions[get_column_letter(i)].width = width
     for row in ws.iter_rows(min_row=2):
@@ -926,9 +1002,9 @@ def to_excel(work_program: list[dict], resource_alert: dict, output_path: Path, 
         ws2.column_dimensions[col].width = width
     ws2.freeze_panes = "A2"
 
-    status_sheet = wb.create_sheet("Run Status", 0)
+    status_sheet = wb.create_sheet("Summary" if review_layout else "Run Status", 0)
     wb.active = status_sheet
-    for label, value in [
+    status_rows = [
         ("Generation status", "INCOMPLETE" if failed or issues else "COMPLETE"),
         ("Review status", "PLANNING DRAFT — auditor and CAE review required before fieldwork"),
         ("Mode", "SYNTHETIC DEMO (offline)" if run.get("mode") == "demo" else "Planning output"),
@@ -940,15 +1016,26 @@ def to_excel(work_program: list[dict], resource_alert: dict, output_path: Path, 
         ("RCM SHA-256", run.get("input_provenance", {}).get("rcm_sha256")),
         ("Resource directory SHA-256", run.get("input_provenance", {}).get("resources_sha256")),
         ("Digest basis", run.get("input_provenance", {}).get("digest_basis")),
-        *(("Batch issue", issue) for issue in issues),
-        *(("Resource alert", alert) for alert in resource_alert.get("alerts", [])),
-    ]:
+    ]
+    if review_layout:
+        alerts = _add_quality_alerts(wb, work_program, resource_alert, issues)
+        status_rows.extend([
+            ("Controls with proposed tests", sum("error" not in entry for entry in work_program)),
+            ("Recorded alerts", alerts),
+        ])
+    else:
+        status_rows.extend(("Batch issue", issue) for issue in issues)
+        status_rows.extend(("Resource alert", alert) for alert in resource_alert.get("alerts", []))
+    for label, value in status_rows:
         _append_text_row(status_sheet, [label, value])
     status_sheet["A1"].font = HEADER_FONT
     status_sheet["A1"].fill = HEADER_FILL
     status_sheet["B1"].fill = FILL_RED if failed or issues else FILL_GREEN
     status_sheet.column_dimensions["A"].width = 28
     status_sheet.column_dimensions["B"].width = 85
+    if review_layout:
+        status_sheet.column_dimensions["A"].width = 32
+        status_sheet.freeze_panes = "A3"
     wb.save(output_path)
 
 
@@ -1213,7 +1300,7 @@ def checkpoint_directory(output: Path, protected: tuple[Path, ...]) -> Path:
     return directory
 
 
-def write_outputs(result: dict, paths: dict[str, Path]) -> str:
+def write_outputs(result: dict, paths: dict[str, Path], *, xlsx_layout: str = "standard") -> str:
     """Publish one fully rendered generation through the public artifact names."""
     entries, resources = result["work_program"], result["resource_alert"]
 
@@ -1223,7 +1310,7 @@ def write_outputs(result: dict, paths: dict[str, Path]) -> str:
         contracts.validate_work_program(report)
         staged["json"].write_text(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
         staged["markdown"].write_text(to_markdown(entries, resources, report), encoding="utf-8")
-        to_excel(entries, resources, staged["excel"], report)
+        to_excel(entries, resources, staged["excel"], report, layout=xlsx_layout)
         staged["log"].write_text(json.dumps(trace, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
 
     generation = Publication(paths).publish(render)
@@ -1239,10 +1326,12 @@ def main() -> None:
     parser.add_argument("--output", default="outputs/work_program.json", help="Output path for the work program JSON")
     parser.add_argument("--demo", action="store_true", help="Use the bundled synthetic inputs and answers without an API")
     parser.add_argument("--resume", action="store_true", help="Retrieve the known provider batch for this output and inputs")
+    parser.add_argument("--xlsx-layout", choices=("standard", "review"),
+                        help="Use the standard workbook (default) or the four-sheet review layout")
     parser.add_argument("--verify-publication", action="store_true", help="Verify and print the pinned paths of a published set")
     args = parser.parse_args()
     if args.verify_publication:
-        if args.demo or args.resume or args.rcm or args.resources:
+        if args.demo or args.resume or args.rcm or args.resources or args.xlsx_layout:
             parser.error("--verify-publication uses only --output")
         try:
             pinned = Publication(artifact_paths(Path(args.output))).verified_paths()
@@ -1293,7 +1382,10 @@ def main() -> None:
                 input_provenance=contracts.fingerprints(rcm_bytes, resources_bytes, "file_bytes"),
                 checkpoint=checkpoint,
             )
-            generation = write_outputs(result, paths)
+            if args.xlsx_layout:
+                generation = write_outputs(result, paths, xlsx_layout=args.xlsx_layout)
+            else:
+                generation = write_outputs(result, paths)
             if checkpoint is not None:
                 checkpoint.finish(result, generation)
         finally:

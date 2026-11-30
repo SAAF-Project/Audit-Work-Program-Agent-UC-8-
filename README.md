@@ -58,6 +58,36 @@ Use a dedicated output directory per active run. After an interruption, confirm 
 
 Each entry contains its original `risk_id`, `control_id`, RCM JSON Pointer, request ID and upstream references when supplied. Across risks, a shared control ID has one unique deterministic request ID per occurrence. Use the risk ID with the control ID, or use the request ID, to join occurrence-level records. The report and log record SHA-256 digests of both inputs. CLI digests cover the exact bytes read. The in-process interface defaults to sorted, compact UTF-8 JSON digests. Structured planning fields cannot carry test conclusions or observed exceptions. These outputs can contain sensitive engagement information, including the prompt and raw response in both JSON files. Use `contracts.validate_work_program(report)` when consuming the JSON in Python. It applies the structural schema and correlates occurrence counts, request and response records, provenance, status and token totals.
 
+### Four-sheet review workbook
+
+Use the optional layout from Floris Stokkers' work-program plan:
+
+```bash
+python work_program_generator.py --demo --xlsx-layout review --output outputs/review.json
+```
+
+The workbook contains **Summary**, **Work Program**, **Resource Summary** and
+**Quality Alerts**. Summary identifies the draft, generation, input digests and
+coverage. Work Program includes the required skill, any proposed CAAT approach
+and a pointer into the committed report JSON. Quality Alerts lists recorded
+generation problems, test-design flags and resource alerts with exact report
+pointers and suggested reviewer actions. Control-specific rows also identify
+the RCM occurrence and request. A completed generation still requires auditor
+and CAE review before fieldwork.
+
+The standard three-sheet layout is the default. The review option changes
+the Excel view within the same publication. Repeat `--xlsx-layout review`
+when resuming a provider run if the new workbook should use this layout. Use
+`--verify-publication --output outputs/review.json` to locate the matching
+JSON and workbook. The option covers export of the existing validated plan,
+including incomplete drafts. Word export, Excel input and seniority review
+require separate implementation.
+
+Thank you to Floris for specifying the workbook views. This follow-up was
+prepared with AI assistance for the SAAF symposium on 8 December 2026,
+without prior individual coordination. It builds on the original UC8
+work-program contribution and keeps the existing output available.
+
 ### Publication and recovery
 
 The CLI renders the four artifacts and a SHA-256 commit record into one versioned local directory. The familiar output names are relative symlinks through a single generation pointer. After a stopped process they lead to the previous generation or the newly committed generation. Previously committed bytes remain in the private publication directory. Use a local filesystem that supports symlinks, atomic rename and directory synchronization.

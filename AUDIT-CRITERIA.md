@@ -80,6 +80,14 @@ Every criterion has an ID and one tag. `[code]` means a program can decide it ex
 
 - [code] **CO-4.9** — Given a fresh synthetic export from the RCM Builder CLI, UC8 produces one draft entry for every source risk/control occurrence. Each entry carries the risk ID, control ID, source pointer and upstream references, and the run records the digest of the exact input bytes. Test: `test_producer_export_transfers_each_occurrence` in `tests/rcm_handoff_check.py`.
 - [code] **CO-4.10** — Given a producer-schema-valid export with a control ID repeated within one risk, UC8 stops before provider access and writes no work program. Test: `test_duplicate_control_is_refused_before_provider` in `tests/rcm_handoff_check.py`.
+- [code] **CO-4.11** — The opt-in four-sheet review workbook retains the
+  run's generation and draft status, identifies proposed tasks by occurrence,
+  and links every recorded generation issue, sufficiency flag and resource
+  alert to the matching value in its committed report. Text remains plain
+  text. A workbook rendering error leaves the previous publication usable.
+  Complete and incomplete synthetic CLI runs are checked in
+  `tests/test_review_workbook.py`. These checks cover source traceability and
+  file consistency. Review of proposed procedures remains a separate decision.
 
 ## 4. Good output / never do
 

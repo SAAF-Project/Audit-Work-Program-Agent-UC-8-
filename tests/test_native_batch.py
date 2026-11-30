@@ -61,7 +61,7 @@ class NativeBatch:
 
     def run(
         self, rows=(), *, results_url=True, lose_submission=False, error_status=None, resume=False,
-        created=None, retrieved=None, redirect=None,
+        created=None, retrieved=None, redirect=None, xlsx_layout=None,
     ):
         results_path = f"/v1/messages/batches/{BATCH_ID}/results"
         batch = {
@@ -100,6 +100,8 @@ class NativeBatch:
             arguments = [
                 "uc8", "--rcm", str(self.rcm), "--resources", str(self.resources), "--output", str(self.output),
             ]
+            if xlsx_layout:
+                arguments.extend(("--xlsx-layout", xlsx_layout))
             self.monkeypatch.setattr(sys, "argv", arguments + (["--resume"] if resume else []))
             wpg.main()
 

@@ -8,9 +8,11 @@ from pathlib import Path
 import subprocess
 
 from jsonschema import Draft7Validator
+import openpyxl
 import pytest
 
 import contracts
+from publication import Publication, artifact_paths
 import work_program_generator as uc8
 from test_contracts import DEMO, load_json
 from test_native_batch import NativeBatch, provider_row
@@ -60,7 +62,7 @@ def test_producer_export_transfers_each_occurrence(tmp_path, monkeypatch, produc
         provider_row(control["control_id"], custom_id=uc8.request_id(control), risk_id=control["risk_id"])
         for control in reversed(controls)
     ]
-    run.run(responses)
+    run.run(responses, xlsx_layout="review")
     report = run.report("complete")
 
     expected = {}
@@ -84,6 +86,25 @@ def test_producer_export_transfers_each_occurrence(tmp_path, monkeypatch, produc
     assert len({request["custom_id"] for request in run.sent}) == len(expected)
     assert report["input_provenance"]["rcm_sha256"] == hashlib.sha256(raw).hexdigest()
     assert run.rcm.read_bytes() == raw
+    paths = Publication(artifact_paths(run.output)).verified_paths()
+    workbook = openpyxl.load_workbook(paths["excel"], read_only=True)
+    try:
+        assert workbook.sheetnames == ["Summary", "Work Program", "Resource Summary", "Quality Alerts"]
+        rows = workbook["Work Program"].values
+        headings = next(rows)
+        designs = {}
+        for values in rows:
+            row = dict(zip(headings, values))
+            if row["Test Type"] == "Design":
+                designs[row["RCM Path"]] = (row["Risk ID"], row["Control ID"], row["Request ID"])
+        assert designs == {row["source"]["rcm_pointer"]: (
+            row["risk_id"], row["control_id"], row["source"]["request_id"]
+        ) for row in report["work_program"]}
+        summary = dict(workbook["Summary"].values)
+        assert summary["Publication generation"] == report["publication_generation"]
+        assert summary["RCM SHA-256"] == report["input_provenance"]["rcm_sha256"]
+    finally:
+        workbook.close()
     print(f"Source revision {os.environ['SAAF_RCM_REVISION']}: {len(data['risks'])} risks, {len(expected)} transferred occurrences")
 
 
