@@ -4,6 +4,16 @@
   "description": "Consumer projection of Input/rcm-schema.json. Additional UC7 fields are accepted.",
   "type": "object",
   "properties": {
+    "uc6_evidence_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contract", "draft_sha256", "inventory_sha256"],
+      "properties": {
+        "contract": {"const": "saaf.uc6-it-matrix/v2"},
+        "draft_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}(?![\\s\\S])"},
+        "inventory_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}(?![\\s\\S])"}
+      }
+    },
     "rcm_version": {
       "const": "2.0.0"
     },

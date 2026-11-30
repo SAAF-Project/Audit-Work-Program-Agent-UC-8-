@@ -76,6 +76,8 @@ def _write_document(snapshot: VerifiedPublication, target: Path) -> None:
     _field(document, "Work program JSON SHA-256", snapshot.report_sha256)
     provenance = report["input_provenance"]
     _field(document, "RCM SHA-256", provenance["rcm_sha256"])
+    if context_digest := provenance.get("rcm_context_sha256"):
+        _field(document, "RCM context SHA-256", context_digest)
     _field(document, "Resource directory SHA-256", provenance["resources_sha256"])
     _field(document, "Input digest basis", provenance["digest_basis"])
     if report["batch_issues"]:

@@ -100,6 +100,12 @@ Every criterion has an ID and one tag. `[code]` means a program can decide it ex
   file digest. Invalid or ambiguous input stops before provider setup and
   artifact creation. Tests in `tests/test_office_input.py` exercise the CLI
   with synthetic documents and a local provider transport.
+- [code] **CO-4.14** — An Office RCM paired with `--rcm-context` matches the
+  authoritative JSON on every supported field for every risk/control pair.
+  Drafts carry authoritative pointers and the physical Office row. Bound UC6
+  context reaches the relevant planning requests. Both input digests are
+  recorded, and a changed companion prevents resume. Synthetic CLI tests in
+  `tests/test_office_input.py` use a local provider transport.
 
 ## 4. Good output / never do
 

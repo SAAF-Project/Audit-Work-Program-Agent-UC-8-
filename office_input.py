@@ -24,6 +24,12 @@ RCM_OPTIONAL = (
     "execution type", "control nature", "evidence type", "control significance",
     "recorded design effectiveness", "it control reliability",
 )
+RCM_CONTROL_COLUMNS = (
+    ("description", "control"), ("control_owner", "control owner"), ("frequency", "frequency"),
+    ("execution_type", "execution type"), ("nature", "control nature"),
+    ("evidence_type", "evidence type"), ("significance", "control significance"),
+    ("control_design_effectiveness", "recorded design effectiveness"),
+)
 RESOURCE_REQUIRED = ("name", "skills", "available hours")
 RESOURCE_OPTIONAL = ("seniority",)
 CONTENT_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
@@ -274,12 +280,7 @@ def read_rcm(path: Path):
         if occurrence in locations:
             raise ValueError(f"{at} repeats a control within the same risk.")
         control = {"control_id": control_id}
-        for key, column in (
-            ("description", "control"), ("control_owner", "control owner"), ("frequency", "frequency"),
-            ("execution_type", "execution type"), ("nature", "control nature"),
-            ("evidence_type", "evidence type"), ("significance", "control significance"),
-            ("control_design_effectiveness", "recorded design effectiveness"),
-        ):
+        for key, column in RCM_CONTROL_COLUMNS:
             control[key] = _text(row.get(column), at, column)
         risk["stage2"]["controls"].append(control)
         if reliability := _text(row.get("it control reliability"), at, "it control reliability"):
@@ -288,6 +289,46 @@ def read_rcm(path: Path):
             })
         locations[occurrence] = f"office:xlsx:RCM!row={position}" if excel else f"office:docx:table=1/row={position}"
     return raw, {"rcm_version": "2.0.0", "risks": list(risks.values())}, locations
+
+
+def _occurrence_facts(rcm):
+    facts = {}
+    for risk in rcm["risks"]:
+        stage1, stage2, stage3 = (risk[stage] for stage in ("stage1", "stage2", "stage3"))
+        risk_facts = {
+            "risk statement": stage1["risk_statement"],
+            "risk category": stage1.get("risk_category"),
+            "inherent risk rating": stage2["inherent_risk_rating"],
+            "source references": sorted(stage1.get("source_references", [])),
+        }
+        reliability = {
+            assessment["control_id"]: assessment.get("control_reliability")
+            for assessment in stage3.get("controls_it_assessment", [])
+        }
+        for control in stage2["controls"]:
+            occurrence = (risk["risk_id"], control["control_id"])
+            if occurrence in facts:
+                raise ValueError(f"RCM repeats risk/control occurrence {occurrence!r}.")
+            facts[occurrence] = {
+                **risk_facts,
+                **{column: control.get(key) for key, column in RCM_CONTROL_COLUMNS},
+                "it control reliability": reliability.get(control["control_id"]),
+            }
+    return facts
+
+
+def require_matching_rcm(office_rcm, authoritative_rcm):
+    """Require equal Office facts for every occurrence in two validated UC7 RCMs."""
+    office_facts = _occurrence_facts(office_rcm)
+    authoritative_facts = _occurrence_facts(authoritative_rcm)
+    if missing := authoritative_facts.keys() - office_facts.keys():
+        raise ValueError(f"Office RCM is missing authoritative risk/control occurrence {min(missing)!r}.")
+    if extra := office_facts.keys() - authoritative_facts.keys():
+        raise ValueError(f"Office RCM has unexpected risk/control occurrence {min(extra)!r}.")
+    for occurrence, fields in office_facts.items():
+        for field, value in fields.items():
+            if value != authoritative_facts[occurrence][field]:
+                raise ValueError(f"Office RCM disagrees with authoritative RCM on {field!r} for {occurrence!r}.")
 
 
 def read_resources(path: Path):

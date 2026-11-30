@@ -91,6 +91,29 @@ checks. The report's `rcm_pointer` addresses the normalized UC7 data, and
 row for each control. Keep the approved source file to resolve that reference.
 The model sees the normalized data in the ordinary provider flow.
 
+#### Use an authoritative JSON companion
+
+Pair the approved Office table with the UC7 JSON export when planning needs
+the full RCM context, including a UC6 evidence binding carried by that export.
+
+```sh
+python work_program_generator.py --rcm approved-rcm.xlsx \
+    --rcm-context approved-rcm.json --resources approved-auditors.xlsx --output outputs/review.json
+```
+
+The Office table must cover every risk/control pair in the JSON export and
+agree on all supported risk, control, and prior assessment fields. The order
+of controls and source references may differ. UC8 uses the authoritative
+JSON pointers and source references and adds the physical Excel or Word row.
+When the JSON export carries the UC6 v2 evidence binding, relevant planning
+requests include the mapped system, report, IPE level, ITGC dependencies and
+control procedure. Include those fields in the data-processing approval for
+provider runs. The binding records source context for planning.
+
+The report, trace and checkpoint store the exact Office digest in
+`rcm_sha256` and the exact companion digest in `rcm_context_sha256`. Keep both
+approved files for verification, and supply both unchanged when resuming.
+
 Thank you to Floris Stokkers for specifying the Excel and Word intake and to
 The RCM Rangers for documenting the Excel-based workflow. This addition was
 prepared with AI assistance for the SAAF symposium on 8 December 2026,

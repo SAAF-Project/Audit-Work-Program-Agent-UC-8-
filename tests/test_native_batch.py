@@ -61,7 +61,7 @@ class NativeBatch:
 
     def run(
         self, rows=(), *, results_url=True, lose_submission=False, error_status=None, resume=False,
-        created=None, retrieved=None, redirect=None, xlsx_layout=None,
+        created=None, retrieved=None, redirect=None, xlsx_layout=None, rcm_context=None,
     ):
         results_path = f"/v1/messages/batches/{BATCH_ID}/results"
         batch = {
@@ -102,6 +102,8 @@ class NativeBatch:
             ]
             if xlsx_layout:
                 arguments.extend(("--xlsx-layout", xlsx_layout))
+            if rcm_context is not None:
+                arguments.extend(("--rcm-context", str(rcm_context)))
             self.monkeypatch.setattr(sys, "argv", arguments + (["--resume"] if resume else []))
             wpg.main()
 

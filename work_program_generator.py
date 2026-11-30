@@ -700,8 +700,10 @@ def to_markdown(work_program: list[dict], resource_alert: dict, run: dict | None
     if run.get("mode") == "demo":
         lines += ["**SYNTHETIC DEMO — offline authored inputs and answers.**", ""]
     if provenance := run.get("input_provenance"):
+        lines.append(f"RCM SHA-256: `{provenance['rcm_sha256']}`  ")
+        if context_digest := provenance.get("rcm_context_sha256"):
+            lines.append(f"RCM context SHA-256: `{context_digest}`  ")
         lines += [
-            f"RCM SHA-256: `{provenance['rcm_sha256']}`  ",
             f"Resource directory SHA-256: `{provenance['resources_sha256']}`  ",
             f"Digest basis: `{provenance['digest_basis']}`",
             "",
@@ -1042,6 +1044,7 @@ def to_excel(
 
     status_sheet = wb.create_sheet("Summary" if review_layout else "Run Status", 0)
     wb.active = status_sheet
+    provenance = run.get("input_provenance", {})
     status_rows = [
         ("Generation status", "INCOMPLETE" if failed or issues else "COMPLETE"),
         ("Review status", "PLANNING DRAFT — auditor and CAE review required before fieldwork"),
@@ -1051,10 +1054,12 @@ def to_excel(
         ("Failed request IDs", ", ".join(failed) or "None"),
         ("Provider batch ID", run.get("run_log", {}).get("batch_id")),
         ("Publication generation", run.get("publication_generation")),
-        ("RCM SHA-256", run.get("input_provenance", {}).get("rcm_sha256")),
-        ("Resource directory SHA-256", run.get("input_provenance", {}).get("resources_sha256")),
-        ("Digest basis", run.get("input_provenance", {}).get("digest_basis")),
+        ("RCM SHA-256", provenance.get("rcm_sha256")),
+        ("Resource directory SHA-256", provenance.get("resources_sha256")),
+        ("Digest basis", provenance.get("digest_basis")),
     ]
+    if context_digest := provenance.get("rcm_context_sha256"):
+        status_rows.append(("RCM context SHA-256", context_digest))
     if review_layout:
         alerts = _add_quality_alerts(wb, work_program, resource_alert, issues)
         planned = [entry for entry in work_program if "error" not in entry]
@@ -1093,6 +1098,7 @@ def flatten_rcm(rcm_data: dict, office_locations: dict[tuple[str, str], str] | N
     """Normalize UC7 hierarchical format (risks[].stage2.controls[]) to a flat control list."""
     # UC7 hierarchical format: risks[].stage2.controls[]
     controls = []
+    has_bound_it_context = "uc6_evidence_binding" in rcm_data
     for risk_index, risk in enumerate(rcm_data.get("risks", [])):
         stage1 = risk.get("stage1", {})
         stage2 = risk.get("stage2", {})
@@ -1109,7 +1115,7 @@ def flatten_rcm(rcm_data: dict, office_locations: dict[tuple[str, str], str] | N
             location = (office_locations or {}).get((risk.get("risk_id"), ctrl.get("control_id")))
             if location:
                 references = [*references, location]
-            controls.append({
+            entry = {
                 "risk_id": risk.get("risk_id"),
                 "risk": stage1.get("risk_statement"),
                 "control_id": ctrl.get("control_id"),
@@ -1131,7 +1137,16 @@ def flatten_rcm(rcm_data: dict, office_locations: dict[tuple[str, str], str] | N
                 "control_evidence_type": ctrl.get("evidence_type"),
                 "control_design_effectiveness": ctrl.get("control_design_effectiveness"),
                 "it_dependency_reliability": it.get("control_reliability"),
-            })
+            }
+            if has_bound_it_context and (ctrl.get("it_dependent") is True or stage1.get("uc6_generated") is True):
+                entry["it_dependency_context"] = {
+                    "system_name": it.get("system_name"),
+                    "report_name": it.get("report_name"),
+                    "ipe_validation_level": it.get("ipe_validation_level"),
+                    "itgc_dependency_types": it.get("itgc_dependency_type", []),
+                    "control_procedure": ctrl.get("how"),
+                }
+            controls.append(entry)
     counts = Counter(control["control_id"] for control in controls)
     used = set(counts)
     for control in controls:
@@ -1372,6 +1387,8 @@ def write_outputs(result: dict, paths: dict[str, Path], *, xlsx_layout: str = "s
 def main() -> None:
     parser = argparse.ArgumentParser(description="UC8 Audit Work Program Generator")
     parser.add_argument("--rcm", help="UC7 v2 JSON or a tabular .xlsx/.docx RCM (default: Input/rcm_output.json)")
+    parser.add_argument("--rcm-context", type=Path, metavar="JSON",
+                        help="Use a matching UC7 v2 JSON source with an Excel or Word RCM")
     parser.add_argument("--resources", help="Auditor resource directory JSON or .xlsx (default: Input/resource_directory.json)")
     parser.add_argument("--output", default="outputs/work_program.json", help="Output path for the work program JSON")
     parser.add_argument("--demo", action="store_true", help="Use the bundled synthetic inputs and answers without an API")
@@ -1385,7 +1402,7 @@ def main() -> None:
                            help="Export a verified planning draft to a new Word file")
     args = parser.parse_args()
     if args.verify_publication or args.export_word is not None:
-        if args.demo or args.resume or args.rcm or args.resources or args.xlsx_layout:
+        if args.demo or args.resume or args.rcm or args.rcm_context is not None or args.resources or args.xlsx_layout:
             parser.error("--verify-publication and --export-word can only be combined with --output")
         try:
             publication = Publication(artifact_paths(Path(args.output)))
@@ -1410,9 +1427,12 @@ def main() -> None:
     demo = Path(__file__).resolve().parent / "examples" / "synthetic"
     rcm_path = demo / "rcm.json" if args.demo else Path(args.rcm or "Input/rcm_output.json")
     resources_path = demo / "resources.json" if args.demo else Path(args.resources or "Input/resource_directory.json")
+    office_rcm = rcm_path.suffix.casefold() in {".xlsx", ".docx"}
+    if args.rcm_context is not None and not office_rcm:
+        parser.error("--rcm-context requires --rcm with an .xlsx or .docx file in a provider run")
     try:
         office_locations = None
-        if rcm_path.suffix.casefold() in {".xlsx", ".docx"}:
+        if office_rcm:
             from office_input import read_rcm
 
             rcm_bytes, rcm_data, office_locations = read_rcm(rcm_path)
@@ -1428,6 +1448,16 @@ def main() -> None:
             auditors = contracts.strict_json(resources_bytes.decode("utf-8"))
         contracts.validate_inputs(rcm_data, auditors)
         protected = (rcm_path, resources_path, demo / "responses.json") if args.demo else (rcm_path, resources_path)
+        context_bytes = None
+        if args.rcm_context is not None:
+            from office_input import require_matching_rcm
+
+            context_bytes = args.rcm_context.read_bytes()
+            context_rcm = contracts.strict_json(context_bytes.decode("utf-8"))
+            contracts.validate_inputs(context_rcm, auditors)
+            require_matching_rcm(rcm_data, context_rcm)
+            rcm_data = context_rcm
+            protected += (args.rcm_context,)
         paths = output_paths(Path(args.output), protected)
         journal = checkpoint_directory(paths["json"], protected)
         if args.demo and journal.exists():
@@ -1451,7 +1481,9 @@ def main() -> None:
             result = generate_work_program(
                 rcm_data, auditors,
                 mode="demo" if args.demo else "provider",
-                input_provenance=contracts.fingerprints(rcm_bytes, resources_bytes, "file_bytes"),
+                input_provenance=contracts.fingerprints(
+                    rcm_bytes, resources_bytes, "file_bytes", context_bytes=context_bytes,
+                ),
                 checkpoint=checkpoint,
                 office_locations=office_locations,
             )

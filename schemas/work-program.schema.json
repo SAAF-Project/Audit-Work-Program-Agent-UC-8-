@@ -46,6 +46,9 @@
         "rcm_sha256": {
           "$ref": "#/definitions/sha256"
         },
+        "rcm_context_sha256": {
+          "$ref": "#/definitions/sha256"
+        },
         "resources_sha256": {
           "$ref": "#/definitions/sha256"
         },
@@ -680,6 +683,9 @@
           "type": "object",
           "properties": {
             "rcm_sha256": {
+              "$ref": "#/definitions/sha256"
+            },
+            "rcm_context_sha256": {
               "$ref": "#/definitions/sha256"
             },
             "resources_sha256": {

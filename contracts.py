@@ -16,6 +16,16 @@ def _schema(name):
 
 RCM = Draft7Validator(_schema("uc7-rcm-input"), format_checker=Draft7Validator.FORMAT_CHECKER)
 RESOURCES = Draft7Validator(_schema("resource-directory"))
+BOUND_IT_ASSESSMENT = Draft7Validator({
+    "required": ["system_name", "report_name", "ipe_validation_level", "itgc_dependency_type", "control_reliability"],
+    "properties": {
+        "system_name": {"type": "string"},
+        "report_name": {"type": "string"},
+        "control_reliability": {"enum": ["Reliable", "Partially Reliable", "Unreliable", "Not Assessed"]},
+        "ipe_validation_level": {"enum": ["N/A", "None", "Weak", "Moderate", "Strong"]},
+        "itgc_dependency_type": {"type": "array", "items": {"enum": ["Access", "Change", "Operations"]}},
+    },
+})
 output_schema = _schema("work-program")
 WORK_PROGRAM = Draft7Validator(output_schema)
 ENTRY = Draft7Validator({"$ref": "#/definitions/planning_entry", "definitions": output_schema["definitions"]})
@@ -58,12 +68,15 @@ def _canonical_bytes(data):
     return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
-def fingerprints(rcm_bytes, resources_bytes, basis):
-    return {
+def fingerprints(rcm_bytes, resources_bytes, basis, *, context_bytes=None):
+    provenance = {
         "rcm_sha256": hashlib.sha256(rcm_bytes).hexdigest(),
         "resources_sha256": hashlib.sha256(resources_bytes).hexdigest(),
         "digest_basis": basis,
     }
+    if context_bytes is not None:
+        provenance["rcm_context_sha256"] = hashlib.sha256(context_bytes).hexdigest()
+    return provenance
 
 
 def canonical_fingerprints(rcm_data, auditors):
@@ -73,6 +86,7 @@ def canonical_fingerprints(rcm_data, auditors):
 def validate_inputs(rcm_data, auditors):
     require(RCM, rcm_data, "RCM")
     require(RESOURCES, auditors, "Resources")
+    bound = "uc6_evidence_binding" in rcm_data
     seen_risks = set()
     for risk_index, risk in enumerate(rcm_data["risks"]):
         pointer = f"RCM/risks/{risk_index}"
@@ -80,12 +94,23 @@ def validate_inputs(rcm_data, auditors):
         if risk_id in seen_risks:
             raise ValueError(f"{pointer}/risk_id: duplicate risk ID {risk_id!r}")
         seen_risks.add(risk_id)
+        if bound and not isinstance(risk["stage1"].get("uc6_generated", False), bool):
+            raise ValueError(f"{pointer}/stage1/uc6_generated: expected a boolean")
         risk_controls = set()
+        it_context_controls = set()
         for control_index, control in enumerate(risk["stage2"]["controls"]):
             control_id = control["control_id"]
             if control_id in risk_controls:
                 raise ValueError(f"{pointer}/stage2/controls/{control_index}/control_id: duplicate control ID {control_id!r}")
             risk_controls.add(control_id)
+            control_pointer = f"{pointer}/stage2/controls/{control_index}"
+            if bound and not isinstance(control.get("it_dependent"), bool):
+                raise ValueError(f"{control_pointer}/it_dependent: expected a boolean")
+            if bound and (control.get("it_dependent") is True or risk["stage1"].get("uc6_generated") is True):
+                procedure = control.get("how")
+                if not isinstance(procedure, str) or not procedure.strip():
+                    raise ValueError(f"{control_pointer}/how: missing control procedure")
+                it_context_controls.add(control_id)
         assessments = set()
         for assessment_index, assessment in enumerate(risk["stage3"].get("controls_it_assessment", [])):
             control_id = assessment["control_id"]
@@ -95,6 +120,10 @@ def validate_inputs(rcm_data, auditors):
             if control_id in assessments:
                 raise ValueError(f"{location}: duplicate IT assessment for {control_id!r}")
             assessments.add(control_id)
+            if control_id in it_context_controls:
+                require(BOUND_IT_ASSESSMENT, assessment, location.removesuffix("/control_id"))
+        if absent := it_context_controls - assessments:
+            raise ValueError(f"{pointer}/stage3: missing bound IT assessment for {', '.join(sorted(absent))}")
 
     names = set()
     for index, auditor in enumerate(auditors):
