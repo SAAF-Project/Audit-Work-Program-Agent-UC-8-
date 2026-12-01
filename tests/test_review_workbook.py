@@ -1,6 +1,7 @@
 """Verify the four-tab review workbook from the ordinary offline CLI."""
 
 import json
+import math
 import sys
 from zipfile import ZipFile
 
@@ -87,10 +88,18 @@ def test_review_layout_keeps_source_bound_draft_and_alerts(tmp_path, monkeypatch
             item = resolve_pointer(report, pointer)
             if task["Test Type"] == "ERROR":
                 assert task["Step"] == item and task["Required Skill"] is None
+                assert task["Est. Hours"] is None
             else:
                 assert task["Step"] == item["step"]
                 assert task["Required Skill"] == item["skill_required"]
                 assert task["Proposed CAAT Approach"] == (item.get("caat_pseudocode") or None)
+                expected_hours = item["estimated_hours"]
+                workbook_hours = task["Est. Hours"]
+                assert type(expected_hours) in (int, float)
+                assert math.isfinite(expected_hours) and expected_hours >= 0
+                assert type(workbook_hours) in (int, float)
+                assert math.isfinite(workbook_hours) and workbook_hours >= 0
+                assert workbook_hours == pytest.approx(expected_hours), pointer
             observed_tasks.append(pointer)
         expected_tasks = []
         for i, entry in enumerate(report["work_program"]):
