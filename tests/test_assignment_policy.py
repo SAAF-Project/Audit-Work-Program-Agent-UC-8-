@@ -170,6 +170,35 @@ def test_opt_in_demo_exposes_exact_policy_digest_in_every_human_report(tmp_path,
         contracts.WORK_PROGRAM.validate(report)
 
 
+def test_in_process_policy_assignment_and_provenance_use_the_same_source_bytes(monkeypatch):
+    rcm = load_json(DEMO / "rcm.json")
+    roster = load_json(DEMO / "assignment-policy-resources.json")
+    policy_bytes = (json.dumps(policy_data(default_minimum_seniority="manager"), indent=2) + "\n").encode("utf-8")
+    supplied = contracts.canonical_fingerprints(rcm, roster)
+    sample_digest = sha256(SAMPLE.read_bytes()).hexdigest()
+    forged = dict(supplied, assignment_policy_sha256=sample_digest)
+    monkeypatch.setattr(wpg, "provider_batches", lambda: pytest.fail("inconsistent provenance must stop before provider config"))
+    with pytest.raises(ValueError, match="SHA-256 disagrees"):
+        wpg.generate_work_program(rcm, roster, assignment_policy_bytes=policy_bytes, input_provenance=forged)
+    with pytest.raises(ValueError, match="SHA-256 requires the original policy JSON bytes"):
+        wpg.generate_work_program(rcm, roster, input_provenance=forged)
+    with pytest.raises(ValueError, match="requires the original JSON bytes"):
+        wpg.generate_work_program(rcm, roster, assignment_policy_bytes=ap.parse_policy(policy_data()))
+
+    report = wpg.generate_work_program(rcm, roster, mode="demo", assignment_policy_bytes=policy_bytes, input_provenance=supplied)
+    digest = sha256(policy_bytes).hexdigest()
+    assert digest != sample_digest
+    assert report["input_provenance"] == report["run_log"]["input_provenance"] == dict(supplied, assignment_policy_sha256=digest)
+    assert "assignment_policy_sha256" not in supplied
+    assert all(ap.ASSIGNMENT_POLICY_GAP in row["sufficiency_flags"] for row in report["work_program"])
+    assert all(row["test_of_design"]["assigned_to"] is None for row in report["work_program"])
+
+    matching = dict(supplied, assignment_policy_sha256=digest)
+    report = wpg.generate_work_program(rcm, roster, mode="demo", assignment_policy_bytes=policy_bytes, input_provenance=matching)
+    matching["assignment_policy_sha256"] = sample_digest
+    assert report["input_provenance"]["assignment_policy_sha256"] == digest
+
+
 @pytest.mark.parametrize("case, message", [
     ("invalid JSON", "duplicate JSON key"), ("missing seniority", "Resources/0/seniority"),
     ("unknown seniority", "Resources/0/seniority"), ("collision", "would overwrite an input"),
@@ -218,7 +247,13 @@ def test_provider_resume_requires_unchanged_policy_and_anchors_risk_to_rcm(tmp_p
     assert planned["test_of_design"]["assigned_to"] == "Senior with required skill"
     assert planned["tests_of_effectiveness"][0]["assigned_to"] is None
     assert ap.ASSIGNMENT_POLICY_GAP in planned["sufficiency_flags"]
-    assert any("at least one of it audit, cisa" in reason for reason in report["resource_alert"]["alerts"])
+    gap = "Test of effectiveness 1 unassigned: no auditor meets required skill 'analysis' and minimum seniority senior and at least one of it audit, cisa."
+    standby = "Junior with extra skill: assigned hours are below 50% of available hours (advisory)"
+    assert report["resource_alert"]["alerts"] == [
+        standby,
+        "Senior with required skill: 2h assigned vs 1h available (+1h overrun)",
+        f"R-1/C-1 — {gap}",
+    ]
     digest = sha256(payload).hexdigest()
     assert run.state["input_provenance"]["assignment_policy_sha256"] == digest
     assert run.state["input_provenance"]["resources_sha256"] == sha256(run.resources.read_bytes()).hexdigest()
@@ -234,5 +269,12 @@ def test_provider_resume_requires_unchanged_policy_and_anchors_risk_to_rcm(tmp_p
     path.write_bytes(payload)
     run.run([first, second], resume=True, assignment_policy=path)
     assert run.state["status"] == "complete"
-    assert run.report("complete")["input_provenance"]["assignment_policy_sha256"] == digest
+    complete = run.report("complete")
+    assert complete["input_provenance"]["assignment_policy_sha256"] == digest
+    assert complete["resource_alert"]["alerts"] == [
+        standby,
+        "Senior with required skill: 4h assigned vs 1h available (+3h overrun)",
+        f"R-1/C-1 — {gap}",
+        f"R-1/C-2 — {gap}",
+    ]
     assert [method for method, _ in run.calls].count("POST") == 1

@@ -1216,22 +1216,33 @@ def call_demo_batch(controls: list[dict], auditors: list[dict]) -> tuple[dict, d
     return answers, run_log
 
 
+def _parse_assignment_policy(policy_bytes: bytes, auditors: list[dict]) -> AssignmentPolicy:
+    if type(policy_bytes) is not bytes:
+        raise ValueError("An assignment policy requires the original JSON bytes.")
+    policy = parse_policy(contracts.strict_json(policy_bytes.decode("utf-8")))
+    validate_roster(auditors, policy)
+    return policy
+
+
 def generate_work_program(
     rcm_data: dict, auditors: list[dict], *, mode: str = "provider", input_provenance: dict | None = None,
     checkpoint: BatchCheckpoint | None = None, office_locations: dict[tuple[str, str], str] | None = None,
-    assignment_policy: AssignmentPolicy | None = None,
+    assignment_policy_bytes: bytes | None = None,
 ) -> dict:
+    """Generate a planning draft, deriving a supplied policy's rules and digest from its original bytes."""
     contracts.validate_inputs(rcm_data, auditors)
-    validate_roster(auditors, assignment_policy)
     if mode not in {"provider", "demo"}:
         raise ValueError(f"Unknown run mode: {mode!r}")
     provenance = input_provenance or contracts.canonical_fingerprints(rcm_data, auditors)
-    if (assignment_policy is not None) != ("assignment_policy_sha256" in provenance):
-        raise ValueError("An assignment policy requires its exact source SHA-256 in input provenance.")
-    if assignment_policy is not None:
-        digest = provenance["assignment_policy_sha256"]
-        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
-            raise ValueError("Invalid assignment policy SHA-256 in input provenance.")
+    assignment_policy = None
+    if assignment_policy_bytes is not None:
+        assignment_policy = _parse_assignment_policy(assignment_policy_bytes, auditors)
+        digest = hashlib.sha256(assignment_policy_bytes).hexdigest()
+        if "assignment_policy_sha256" in provenance and provenance["assignment_policy_sha256"] != digest:
+            raise ValueError("Assignment policy SHA-256 disagrees with the supplied JSON bytes.")
+        provenance = dict(provenance, assignment_policy_sha256=digest)
+    elif "assignment_policy_sha256" in provenance:
+        raise ValueError("Assignment policy SHA-256 requires the original policy JSON bytes.")
     controls = flatten_rcm(rcm_data, office_locations)
     scope = "Jan-Dec 2025" if mode == "demo" else AUDIT_SCOPE_PERIOD
     if not scope.strip():
@@ -1429,12 +1440,10 @@ def main() -> None:
             require_matching_rcm(rcm_data, context_rcm)
             rcm_data = context_rcm
             protected += (args.rcm_context,)
-        policy = None
         policy_bytes = None
         if args.assignment_policy is not None:
             policy_bytes = args.assignment_policy.read_bytes()
-            policy = parse_policy(contracts.strict_json(policy_bytes.decode("utf-8")))
-            validate_roster(auditors, policy)
+            _parse_assignment_policy(policy_bytes, auditors)
             protected += (args.assignment_policy,)
         paths = output_paths(Path(args.output), protected)
         journal = checkpoint_directory(paths["json"], protected)
@@ -1461,11 +1470,10 @@ def main() -> None:
                 mode="demo" if args.demo else "provider",
                 input_provenance=contracts.fingerprints(
                     rcm_bytes, resources_bytes, "file_bytes", context_bytes=context_bytes,
-                    assignment_policy_bytes=policy_bytes,
                 ),
                 checkpoint=checkpoint,
                 office_locations=office_locations,
-                assignment_policy=policy,
+                assignment_policy_bytes=policy_bytes,
             )
             if args.xlsx_layout:
                 generation = write_outputs(result, paths, xlsx_layout=args.xlsx_layout)

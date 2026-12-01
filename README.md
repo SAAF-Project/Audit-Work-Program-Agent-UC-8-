@@ -66,9 +66,10 @@ consistent risk details when repeating a risk ID for multiple controls.
 
 The `--resources` option also accepts `.xlsx` with a single visible worksheet
 named `Auditors`. Use the columns `Name`, `Skills` and `Available hours`.
-Separate skill labels with semicolons and enter hours as numbers. The optional
-`Seniority` column records descriptive metadata. Allocation still uses exact
-skill labels and capacity. Use approved role names or pseudonyms in these files.
+Separate skill labels with semicolons and enter hours as numbers. Without a
+policy, `Seniority` is optional and descriptive. With `--assignment-policy`,
+each auditor must supply `Seniority` for allocation. Use approved role names
+or pseudonyms in these files.
 
 ```sh
 python work_program_generator.py --rcm approved-rcm.docx \
@@ -168,6 +169,8 @@ The JSON report, log and batch checkpoint bind the supplied file's exact bytes
 as `assignment_policy_sha256`. Markdown, Excel and Word include this digest.
 To resume a provider run, supply the same policy with unchanged bytes. The
 policy is applied locally after task generation and stays out of the task prompt.
+Python callers pass the original bytes as `assignment_policy_bytes` to
+`generate_work_program`, which derives the digest from the same bytes.
 
 Thank you to Floris Stokkers for specifying the deterministic matching matrix.
 This follow-up was prepared with AI assistance for the SAAF symposium on

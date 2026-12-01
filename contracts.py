@@ -68,7 +68,7 @@ def _canonical_bytes(data):
     return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
-def fingerprints(rcm_bytes, resources_bytes, basis, *, context_bytes=None, assignment_policy_bytes=None):
+def fingerprints(rcm_bytes, resources_bytes, basis, *, context_bytes=None):
     provenance = {
         "rcm_sha256": hashlib.sha256(rcm_bytes).hexdigest(),
         "resources_sha256": hashlib.sha256(resources_bytes).hexdigest(),
@@ -76,8 +76,6 @@ def fingerprints(rcm_bytes, resources_bytes, basis, *, context_bytes=None, assig
     }
     if context_bytes is not None:
         provenance["rcm_context_sha256"] = hashlib.sha256(context_bytes).hexdigest()
-    if assignment_policy_bytes is not None:
-        provenance["assignment_policy_sha256"] = hashlib.sha256(assignment_policy_bytes).hexdigest()
     return provenance
 
 
