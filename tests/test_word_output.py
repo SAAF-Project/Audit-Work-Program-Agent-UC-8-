@@ -125,9 +125,13 @@ def test_word_draft_labels_unknown_control_context(tmp_path, monkeypatch):
     run = NativeBatch(tmp_path, monkeypatch, rcm=rcm)
     responses = []
     for candidate in wpg.flatten_rcm(rcm):
-        response = provider_row(candidate["control_id"])
         if candidate["control_id"] == control["control_id"]:
-            response = provider_row(candidate["control_id"], mutate=lambda reply: reply.update(control_objective=None))
+            response = provider_row(
+                candidate["control_id"], risk_id=candidate["risk_id"],
+                mutate=lambda reply: reply.update(control_objective=None),
+            )
+        else:
+            response = provider_row(candidate["control_id"], risk_id=candidate["risk_id"])
         responses.append(response)
     run.run(responses)
     assert run.report("complete")["work_program"][0]["control_objective"] is None
