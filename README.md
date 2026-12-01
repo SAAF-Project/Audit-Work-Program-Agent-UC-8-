@@ -189,6 +189,37 @@ This follow-up was prepared with AI assistance for the SAAF symposium on
 
 Each entry contains its original `risk_id`, `control_id`, RCM JSON Pointer, request ID and upstream references when supplied. Across risks, a shared control ID has one unique deterministic request ID per occurrence. Use the risk ID with the control ID, or use the request ID, to join occurrence-level records. The report and log record SHA-256 digests of both inputs. CLI digests cover the exact bytes read. The in-process interface defaults to sorted, compact UTF-8 JSON digests. Structured planning fields cannot carry test conclusions or observed exceptions. These outputs can contain sensitive engagement information, including the prompt and raw response in both JSON files. Use `contracts.validate_work_program(report)` when consuming the JSON in Python. It applies the structural schema and correlates occurrence counts, request and response records, provenance, status and token totals.
 
+### Proposed computer-assisted audit tests (CAATs)
+
+UC8's prompt asks for a full-population analytical proposal when the RCM grounds
+both a plausible population source and a repeatable rule. The proposed tool and
+approach use the existing `caat_tool` and `caat_pseudocode` fields. The plan
+identifies the source, period, required business fields, reconciliation, test
+rule, retained evidence and how to confirm candidate exceptions. Physical data
+mappings, access and coverage that have yet to be verified are items to confirm.
+Auditor and data-specialist review of suitability remains open. Manual or other
+non-candidate steps and steps with insufficient context use null for both fields.
+The model may record details to confirm in `model_notes` through its response.
+
+For new generation, a proposal requires two nonblank fields. An incomplete or
+blank pair produces an error entry for the affected control, an incomplete
+publication and a nonzero exit. The raw response stays available in the log.
+Previously committed publications remain readable. The prompt is part of the
+provider request signature. To resume an older batch, use the UC8 revision that
+submitted it.
+
+The [authored synthetic example](examples/synthetic/caat) pairs a proposed
+full-population duplicate-payment procedure with a paper-only register. The
+local native-batch test replays these answers through mocked HTTP responses.
+It checks generation, review labels and rejection of an incomplete proposal.
+It exercises the planning contract and leaves technical feasibility and
+execution to reviewers.
+
+Thank you to Floris Stokkers, Frank van Dissel and Lauren Browne for specifying
+CAAT opportunities and population-wide testing. This follow-up was prepared
+with AI assistance for the SAAF symposium on 8 December 2026, without prior
+individual coordination.
+
 ### Four-sheet review workbook
 
 Use the optional layout from Floris Stokkers' work-program plan:
@@ -200,7 +231,7 @@ python work_program_generator.py --demo --xlsx-layout review --output outputs/re
 The workbook contains **Summary**, **Work Program**, **Resource Summary** and
 **Quality Alerts**. Summary identifies the draft, generation, input digests and
 coverage. It shows planned test steps, estimated and available hours, and the
-count of steps with a proposed CAAT tool or approach. Work Program uses blue for design, green
+count of steps with a proposed CAAT tool and approach. Work Program uses blue for design, green
 for effectiveness and purple for an effectiveness step with a CAAT proposal.
 It includes the skill, proposed approach and a pointer into the committed JSON.
 The resource sheet shows each auditor's assigned and available hours with the
@@ -294,8 +325,8 @@ keeps Inge Garretsen's primary UC8 plan and links the related proposals by
 Frank van Dissel and Lauren Browne, and by Floris Stokkers. The RCM Rangers
 workflow remains a separate plan. This repository is the shared destination
 for the tested RCM-to-work-program functionality. Supervisor and
-oversight approval, validated CAAT selection and the UC9
-review flow remain separate acceptance items.
+oversight approval, CAAT suitability and the UC9 review flow remain separate
+acceptance items.
 
 ## Tests, dependencies and CI
 

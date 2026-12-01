@@ -74,7 +74,7 @@ def test_review_layout_keeps_source_bound_draft_and_alerts(tmp_path, monkeypatch
             person["available_hours"] for person in report["resource_alert"]["resource_summary"]
         ))
         assert summary["Steps with a proposed CAAT"] == sum(
-            bool((step.get("caat_tool") or "").strip() or (step.get("caat_pseudocode") or "").strip()) for step in steps
+            bool((step.get("caat_tool") or "").strip() and (step.get("caat_pseudocode") or "").strip()) for step in steps
         )
 
         observed_tasks = []
@@ -90,7 +90,7 @@ def test_review_layout_keeps_source_bound_draft_and_alerts(tmp_path, monkeypatch
             else:
                 assert task["Step"] == item["step"]
                 assert task["Required Skill"] == item["skill_required"]
-                assert task["CAAT Approach"] == (item.get("caat_pseudocode") or None)
+                assert task["Proposed CAAT Approach"] == (item.get("caat_pseudocode") or None)
             observed_tasks.append(pointer)
         expected_tasks = []
         for i, entry in enumerate(report["work_program"]):
@@ -186,7 +186,7 @@ def test_review_layout_keeps_shared_control_occurrences_distinct(tmp_path, monke
         workbook.close()
 
 
-@pytest.mark.parametrize(("sample_size", "tool"), [(9007199254740993, "Mock table query"), (10 ** 29 + 1, None)])
+@pytest.mark.parametrize(("sample_size", "tool"), [(9007199254740993, "Mock table query"), (10 ** 29 + 1, "Python/pandas")])
 def test_review_layout_keeps_exact_sample_size_and_marks_long_excerpt(tmp_path, monkeypatch, sample_size, tool):
     run = NativeBatch(tmp_path, monkeypatch)
     approach = "a" * 32766 + "😀" + "synthetic tail"
@@ -208,13 +208,13 @@ def test_review_layout_keeps_exact_sample_size_and_marks_long_excerpt(tmp_path, 
         original = resolve_pointer(report, target["Report JSON pointer"])
         assert original["sampling_approach"]["sample_size"] == sample_size
         assert target["Sample Size"] == str(sample_size)
-        excerpt = target["CAAT Approach"]
+        excerpt = target["Proposed CAAT Approach"]
         assert excerpt.endswith(" [Full text in report JSON]")
         assert len(excerpt.encode("utf-16-le")) // 2 <= 32767
         assert original["caat_pseudocode"] == approach
         assert any(cell.value == "Design" and cell.fill.fgColor.rgb.endswith("DCE9F9") for cell in sheet["H"])
         assert sheet[f"H{row_index}"].fill.fgColor.rgb.endswith("E8E0F5")
-        proposed = sum(bool((row["CAAT Tool"] or "").strip() or (row["CAAT Approach"] or "").strip())
+        proposed = sum(bool((row["CAAT Tool"] or "").strip() and (row["Proposed CAAT Approach"] or "").strip())
                        for row in rendered)
         assert dict(workbook["Summary"].values)["Steps with a proposed CAAT"] == proposed
     finally:

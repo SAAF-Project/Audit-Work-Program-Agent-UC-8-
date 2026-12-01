@@ -27,6 +27,7 @@ import anthropic
 import httpx
 from dotenv import load_dotenv
 from openpyxl import Workbook
+from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -95,12 +96,31 @@ EXECUTION (per test of effectiveness)
 - step: what is tested
 - methodology: inquiry / observation / inspection / re-performance /
   analytical procedure
-- caat_tool: Python / SQL / Claude Code (null if not applicable)
-- caat_pseudocode: outline of the analysis (null if not applicable)
+- caat_tool: named tool proposed for this procedure (null if no proposal)
+- caat_pseudocode: proposed analytical procedure (null if no proposal)
 - evidence: required evidence source
 - pass_criteria: when is the test passed?
 - estimated_hours
 - skill_required
+
+CAAT PROPOSALS
+- Consider a computer-assisted test for an automated or IT-dependent control when
+  the RCM grounds a repeatable rule and a plausible source for the full scoped
+  population. Confirming suitability requires auditor and data-specialist review.
+  A risk keyword, a control type, or a volume claim alone does not establish a candidate.
+- For a candidate, choose one concrete proposed tool suitable for the source or
+  approved export. Plan an analytical procedure with "full population" sampling,
+  null sample_size, and a rationale naming the records to test and their period.
+- Name the required source, scoped period, and business fields. Use exact technical
+  names only when supplied in the RCM. Mark unverified mappings, access and source
+  coverage as items to confirm. Never invent tables, physical columns or access.
+- In caat_pseudocode, describe the proposed rule, population reconciliation, and
+  how a reviewer will confirm candidate exceptions with corroborating evidence.
+  Specify the evidence to request and retain and the pass/fail rule in their fields.
+  Keep these steps at planning stage. Do not execute code or claim results.
+- For a manual or other non-candidate step, or if context is insufficient, set
+  both CAAT fields to null. If suitability is open because context is missing,
+  add a short note to sufficiency_flags identifying what must be confirmed.
 
 EVALUATION
 - observed_exceptions: empty list [] at planning stage
@@ -118,7 +138,7 @@ DATA HANDLING
 
 Always respond in valid JSON only — no markdown fences, no preamble.
 Never fabricate control descriptions, owners, or frequencies.
-If a field is not in the input, set it to null.
+If one of these source fields is absent from the RCM, set it to null.
 
 Return exactly this JSON structure per control:
 {
@@ -623,6 +643,14 @@ def failed_control_ids(work_program: list[dict]) -> list[str]:
     return list(dict.fromkeys(str(entry.get("control_id", "unknown")) for entry in work_program if "error" in entry))
 
 
+CAAT_FIELDS = ("caat_tool", "caat_pseudocode")
+CAAT_REVIEW = "Open for auditor and data-specialist review of feasibility, access and coverage."
+
+
+def _has_caat_proposal(step: dict) -> bool:
+    return all(isinstance(step.get(field), str) and step[field].strip() for field in CAAT_FIELDS)
+
+
 def to_markdown(work_program: list[dict], resource_alert: dict, run: dict | None = None) -> str:
     run = run or {}
     failed = run.get("failed_request_ids", failed_control_ids(work_program))
@@ -643,6 +671,7 @@ def to_markdown(work_program: list[dict], resource_alert: dict, run: dict | None
         lines.append("")
     else:
         lines += ["**Generation status: COMPLETE.** Auditor and CAE review required before fieldwork.", ""]
+    lines += [f"**CAAT suitability:** {CAAT_REVIEW}", ""]
     if run.get("mode") == "demo":
         lines += ["**SYNTHETIC DEMO — offline authored inputs and answers.**", ""]
     if provenance := run.get("input_provenance"):
@@ -704,10 +733,10 @@ def to_markdown(work_program: list[dict], resource_alert: dict, run: dict | None
                 f"- **Step:** {step.get('step')}",
                 f"- **Methodology:** {step.get('methodology')}",
             ]
-            if step.get("caat_tool"):
+            if _has_caat_proposal(step):
                 lines += [
-                    f"- **CAAT tool:** {step['caat_tool']}",
-                    f"- **CAAT pseudocode:** `{step.get('caat_pseudocode')}`",
+                    f"- **Proposed CAAT tool:** {step['caat_tool']}",
+                    f"- **Proposed CAAT approach:** `{step.get('caat_pseudocode')}`",
                 ]
             lines += [
                 f"- **Evidence:** {step.get('evidence')}",
@@ -800,10 +829,6 @@ QUALITY_FOLLOW_UP = {
 }
 
 
-def _has_caat_proposal(step: dict) -> bool:
-    return any((step.get(field) or "").strip() for field in ("caat_tool", "caat_pseudocode"))
-
-
 def _sum_review_hours(values) -> Decimal:
     terms = [Decimal(str(value)) for value in values]
     if not terms:
@@ -884,8 +909,10 @@ def to_excel(
         "Sufficiency Flags", "RCM Path", "Request ID",
     ]
     if review_layout:
-        headers.extend(("Required Skill", "CAAT Approach", "Report JSON pointer"))
+        headers.extend(("Required Skill", "Proposed CAAT Approach", "Report JSON pointer"))
     _append_text_row(ws, headers)
+    if review_layout:
+        ws.cell(1, headers.index("CAAT Tool") + 1).comment = Comment("Proposed CAAT tool for reviewer assessment.", "UC8")
     for cell in ws[1]:
         cell.fill = HEADER_FILL
         cell.font = HEADER_FONT
@@ -1027,6 +1054,7 @@ def to_excel(
             ("Estimated test hours", estimated),
             ("Available hours", available),
             ("Steps with a proposed CAAT", sum(_has_caat_proposal(step) for step in steps)),
+            ("CAAT suitability", CAAT_REVIEW),
             ("Recorded alerts", alerts),
         ])
     else:
@@ -1192,6 +1220,13 @@ def anchor_to_rcm(answer, control: dict) -> dict:
 def validated_entry(answer: dict, control: dict) -> dict:
     entry = anchor_to_rcm(answer, control)
     contracts.require(contracts.ENTRY, entry, "Model answer")
+    # Keep this generation check out of the historical publication reader.
+    for index, step in enumerate(entry["tests_of_effectiveness"]):
+        if any(step[field] is not None for field in CAAT_FIELDS) and not _has_caat_proposal(step):
+            raise ValueError(
+                f"Model answer/tests_of_effectiveness/{index}: a CAAT proposal requires both caat_tool "
+                "and caat_pseudocode as nonblank text, or both fields null."
+            )
     return entry
 
 

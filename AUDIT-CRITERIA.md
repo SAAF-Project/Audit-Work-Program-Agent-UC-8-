@@ -48,11 +48,12 @@ Every criterion has an ID and one tag. `[code]` means a program can decide it ex
 
 - [code] **CO-2.1** — Given any control in the RCM, the agent generates exactly one `test_of_design` entry and at least one entry in `tests_of_effectiveness`. A control for which the model's answer has no test of design or no test of effectiveness becomes an error entry, so the run is marked incomplete (N-9); it is never reported as clean.
 - [code] **CO-2.2** — Given a control with `significance: High` (or `Key`), the agent does not use "inquiry" as the sole methodology across all of that control's Test of Effectiveness steps — doing so must instead raise the `INQUIRY_ONLY` flag (see CO-3).
-- [llm] **CO-2.3** — Given a control flagged `control_type: Automated` or `execution_type: IT-Dependent` with a plausible CAAT opportunity (e.g. a bulk/systematic check over a full population), the agent proposes a non-null `caat_tool` and `caat_pseudocode`; for a control with no such opportunity, both are `null` (not omitted from the schema).
+- [llm] **CO-2.3** — Given an automated or IT-dependent control with a plausible full-population source and a repeatable rule grounded in the RCM, the model proposes `caat_tool` and `caat_pseudocode`. The proposed test identifies the scoped source, period, business fields, planned rule, evidence and exception confirmation. Mark unverified mappings, access and coverage as items to confirm. For a non-candidate or insufficient context, both fields are `null`. Auditor and data-specialist review determines suitability.
 - [code] **CO-2.4** — Given a `sampling_approach`, the agent always states `method` (judgmental / random / full population / stratified / exception-based) and, for every method except "full population" and "exception-based", a non-null `sample_size`. A method may carry extra words, for example "Full population (CAAT)". Those two methods test every item (for "exception-based", every logged exception), so their `sample_size` may be `null`; CO-2.7 covers what their `rationale` says.
 - [llm] **CO-2.5** — Every `test_of_design` tests the design of the control it belongs to. It is not a generic step that would fit any control.
 - [llm] **CO-2.6** — Every entry in `tests_of_effectiveness` names evidence and a sample size or period that suit the control's frequency in the RCM (for example, no 25-item sample of a quarterly control).
 - [llm] **CO-2.7** — Given a test whose `method` is "full population" or "exception-based" and whose `sample_size` is `null`, its `rationale` says that every item is tested (for "exception-based": every logged exception) and names the population or list that is tested in full. It is not a way to skip the sample of an ordinary test.
+- [code] **CO-2.8** — For a newly generated effectiveness step, CAAT fields must both be null or both contain nonblank text. A half or blank proposal leaves the affected occurrence unprocessed and the run incomplete (N-9). The raw answer remains in the trace. This local consistency check leaves technical suitability to the reviewer and retains the historical publication reader.
 
 ### CO-3 — Evidentiary sufficiency & independence (sufficiency_check flags)
 
@@ -166,6 +167,15 @@ synthetic risk still cites both original records. The negative test uses the sam
 export with one duplicate occurrence added. See the reproduction commands under
 [SAAF handoffs](README.md#saaf-handoffs). Model judgement and UC9 acceptance
 remain unassessed.
+
+### CAAT proposal replay, 2026-12-01
+
+`tests/test_caat_proposal.py` exercises CO-2.8 with authored inputs and answers
+through the native batch client over mocked HTTP. It verifies the complete
+pair and null pair, review labels, and an incomplete publication with the
+malformed raw answer retained. It also checks the historical reader and
+prompt-bound resume. The fixture illustrates CO-2.3. Model judgement, data
+access, field mappings and execution feasibility remain for separate review.
 
 ### Historical validation
 

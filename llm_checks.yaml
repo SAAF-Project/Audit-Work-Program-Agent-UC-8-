@@ -8,13 +8,17 @@
 # Each check runs after the [code] check its look_for names; if that check fails or cannot run, this check is not assessed.
 
 - id: CO-2.3
-  name: CAAT proposed where a full-population check fits
+  name: CAAT proposed where a grounded full-population check fits
   look_for: |
-    Every `work_program[].tests_of_effectiveness[]`: its `step`, `population`, `methodology`, `caat_tool` and
-    `caat_pseudocode`, next to the entry's `control_type` (the RCM control's `execution_type`) and `control`.
-    Runs after [code] CO-2.1, which confirms every control has at least one test of effectiveness. Whether the
-    two CAAT keys are present is read, not judged; the judge decides only whether a CAAT opportunity is plausible.
-  pass_when: Is caat_tool non-null on exactly those tests of automated or IT-dependent controls that a query or script could run over the full population, with caat_tool and caat_pseudocode both null on every other test?
+    Compare each test of effectiveness, including its population, sampling, tool, approach, evidence and
+    pass criteria, with the control occurrence in the RCM and the audit scope. CO-2.8 checks the pair of
+    CAAT fields before this review. A syntactically complete pair alone does not establish suitability.
+  pass_when: >-
+    Does each proposal ground a repeatable rule and plausible scoped data population in the RCM,
+    identify its proposed tool and business fields, treat unverified mappings and access as open,
+    and plan reconciliation and evidence-based exception confirmation? Are both CAAT fields null in
+    non-candidate or insufficient-context steps? This check reviews the proposal, while technical
+    suitability remains with the auditor and data specialist.
 
 - id: CO-2.5
   name: test of design fits its control

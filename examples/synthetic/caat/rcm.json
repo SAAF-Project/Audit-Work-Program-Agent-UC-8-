@@ -1,0 +1,55 @@
+{
+  "rcm_version": "2.0.0",
+  "risks": [
+    {
+      "risk_id": "R-CAAT",
+      "stage1": {
+        "risk_statement": "Duplicate supplier payments could be posted and settled.",
+        "risk_category": "Operational",
+        "source_references": [
+          "SYN-AP-REGISTER"
+        ]
+      },
+      "stage2": {
+        "inherent_risk_rating": "High",
+        "controls": [
+          {
+            "control_id": "C-CAAT",
+            "execution_type": "Automated",
+            "control_owner": "Synthetic AP Lead",
+            "frequency": "Per transaction",
+            "description": "The fictional ERP checks for duplicate posted payments using supplier, payment amount, currency and payment date. The Fictional ERP AP payment register includes these business attributes and payment reference. The posted payment journal supplies reconciliation totals.",
+            "evidence_type": "AP payment register and posted payment journal",
+            "significance": "Key"
+          }
+        ]
+      },
+      "stage3": {}
+    },
+    {
+      "risk_id": "R-MANUAL",
+      "stage1": {
+        "risk_statement": "Changes to the physical key register could lack supervisory sign-off.",
+        "risk_category": "Operational",
+        "source_references": [
+          "SYN-KEY-LOG"
+        ]
+      },
+      "stage2": {
+        "inherent_risk_rating": "Low",
+        "controls": [
+          {
+            "control_id": "C-MANUAL",
+            "execution_type": "Manual",
+            "control_owner": "Synthetic Facilities Lead",
+            "frequency": "Monthly",
+            "description": "A facilities supervisor signs handwritten key-register pages each month. The input describes a paper-only record and gives no digital population.",
+            "evidence_type": "Signed paper register",
+            "significance": "Non-Key"
+          }
+        ]
+      },
+      "stage3": {}
+    }
+  ]
+}

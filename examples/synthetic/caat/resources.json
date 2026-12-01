@@ -1,0 +1,16 @@
+[
+  {
+    "name": "Synthetic Data Reviewer",
+    "skills": [
+      "data analytics"
+    ],
+    "available_hours": 16
+  },
+  {
+    "name": "Synthetic Control Reviewer",
+    "skills": [
+      "inspection"
+    ],
+    "available_hours": 16
+  }
+]

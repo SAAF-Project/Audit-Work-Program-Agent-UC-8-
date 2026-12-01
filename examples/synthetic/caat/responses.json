@@ -1,0 +1,90 @@
+{
+  "C-CAAT": {
+    "risk_id": "R-CAAT",
+    "risk": "Duplicate supplier payments could be posted and settled.",
+    "significance": "High",
+    "control_id": "C-CAAT",
+    "control": "The fictional ERP checks for duplicate posted payments using supplier, payment amount, currency and payment date. The Fictional ERP AP payment register includes these business attributes and payment reference. The posted payment journal supplies reconciliation totals.",
+    "control_objective": "Assess whether duplicate supplier payments are prevented and detected.",
+    "control_frequency": "Per transaction",
+    "control_owner": "Synthetic AP Lead",
+    "control_type": "Automated",
+    "test_of_design": {
+      "step": "Inspect the ERP duplicate-check design against the documented AP register attributes.",
+      "methodology": "Inspection",
+      "evidence": "Approved duplicate-check configuration and AP process description.",
+      "pass_criteria": "Pass if the documented design compares the specified business attributes before posting.",
+      "estimated_hours": 2,
+      "skill_required": "inspection",
+      "assigned_to": null
+    },
+    "tests_of_effectiveness": [
+      {
+        "step": "Compare possible duplicate posted payments across the full reconciled payment population.",
+        "methodology": "Analytical procedure",
+        "evidence": "Request an approved AP payment-register CSV and posted payment-journal reconciliation for Jan-Dec 2025. Retain the extract reconciliation, candidate list, related payment-run approval and independent settlement evidence used for each disposition.",
+        "pass_criteria": "Pass if the extract reconciles and no confirmed duplicate settlement remains. Investigate any unreconciled gap and report confirmed duplicate settlement as an exception.",
+        "estimated_hours": 6,
+        "skill_required": "data analytics",
+        "assigned_to": null,
+        "population": "All posted payments in the Fictional ERP AP payment register for Jan-Dec 2025, reconciled to posted payment journal totals.",
+        "sampling_approach": {
+          "method": "full population",
+          "sample_size": null,
+          "rationale": "Test every posted payment in the Fictional ERP AP payment register for Jan-Dec 2025."
+        },
+        "caat_tool": "Python/pandas on the proposed AP payment-register CSV",
+        "caat_pseudocode": "Confirm read access, complete coverage and field mappings for supplier, amount, currency, payment date and payment reference. Reconcile the scoped extract counts and amounts to the posted payment journal by period and currency. Group by supplier, amount, currency and payment date. Flag groups with multiple distinct payment references for review. Check reversals, payment-run approval and independent settlement evidence before confirming a duplicate.",
+        "observed_exceptions": [],
+        "conclusion": null
+      }
+    ],
+    "sufficiency_flags": [],
+    "overall_conclusion": null
+  },
+  "C-MANUAL": {
+    "risk_id": "R-MANUAL",
+    "risk": "Changes to the physical key register could lack supervisory sign-off.",
+    "significance": "Low",
+    "control_id": "C-MANUAL",
+    "control": "A facilities supervisor signs handwritten key-register pages each month. The input describes a paper-only record and gives no digital population.",
+    "control_objective": "Assess whether changes to the key register receive monthly supervision.",
+    "control_frequency": "Monthly",
+    "control_owner": "Synthetic Facilities Lead",
+    "control_type": "Manual",
+    "test_of_design": {
+      "step": "Inspect the monthly key-register sign-off instructions.",
+      "methodology": "Inspection",
+      "evidence": "Key-register sign-off procedure and blank register form.",
+      "pass_criteria": "Pass if the instructions assign monthly sign-off to a supervisor.",
+      "estimated_hours": 1,
+      "skill_required": "inspection",
+      "assigned_to": null
+    },
+    "tests_of_effectiveness": [
+      {
+        "step": "Inspect the paper key-register entries in the selected months for supervisory sign-off.",
+        "methodology": "Inspection",
+        "evidence": "Original signed paper key-register pages from the selected months of Jan-Dec 2025.",
+        "pass_criteria": "Pass if every selected page has the documented monthly supervisor sign-off.",
+        "estimated_hours": 2,
+        "skill_required": "inspection",
+        "assigned_to": null,
+        "population": "All pages in the handwritten facilities key register for Jan-Dec 2025.",
+        "sampling_approach": {
+          "method": "judgmental",
+          "sample_size": 3,
+          "rationale": "Select one signed paper page from each of three months across the scope."
+        },
+        "caat_tool": null,
+        "caat_pseudocode": null,
+        "observed_exceptions": [],
+        "conclusion": null
+      }
+    ],
+    "sufficiency_flags": [
+      "CAAT not proposed for the paper-only register described in the RCM."
+    ],
+    "overall_conclusion": null
+  }
+}
