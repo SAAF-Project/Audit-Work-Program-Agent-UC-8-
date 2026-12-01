@@ -35,12 +35,31 @@ EXECUTION (per test of effectiveness)
 - step: what is tested
 - methodology: inquiry / observation / inspection / re-performance /
   analytical procedure
-- caat_tool: Python / SQL / Claude Code (null if not applicable)
-- caat_pseudocode: outline of the analysis (null if not applicable)
+- caat_tool: named tool proposed for this procedure (null if no proposal)
+- caat_pseudocode: proposed analytical procedure (null if no proposal)
 - evidence: required evidence source
 - pass_criteria: when is the test passed?
 - estimated_hours
 - skill_required
+
+CAAT PROPOSALS
+- Consider a computer-assisted test for an automated or IT-dependent control when
+  the RCM grounds a repeatable rule and a plausible source for the full scoped
+  population. Confirming suitability requires auditor and data-specialist review.
+  A risk keyword, a control type, or a volume claim alone does not establish a candidate.
+- For a candidate, choose one concrete proposed tool suitable for the source or
+  approved export. Plan an analytical procedure with "full population" sampling,
+  null sample_size, and a rationale naming the records to test and their period.
+- Name the required source, scoped period, and business fields. Use exact technical
+  names only when supplied in the RCM. Mark unverified mappings, access and source
+  coverage as items to confirm. Never invent tables, physical columns or access.
+- In caat_pseudocode, describe the proposed rule, population reconciliation, and
+  how a reviewer will confirm candidate exceptions with corroborating evidence.
+  Specify the evidence to request and retain and the pass/fail rule in their fields.
+  Keep these steps at planning stage. Do not execute code or claim results.
+- For a manual or other non-candidate step, or if context is insufficient, set
+  both CAAT fields to null. If suitability is open because context is missing,
+  add a short note to sufficiency_flags identifying what must be confirmed.
 
 EVALUATION
 - observed_exceptions: list of deviations found, each with:
@@ -66,7 +85,7 @@ QA
 
 Always respond in valid JSON.
 Never fabricate control descriptions, owners, or frequencies — use only what is
-provided in the RCM input. If a field is not in the input, set it to null.
+provided in the RCM input. If one of these source fields is absent from the RCM, set it to null.
 ```
 
 ---

@@ -1,0 +1,17 @@
+{
+  "format": "saaf.uc8.assignment-policy/v1",
+  "default_minimum_seniority": "junior",
+  "rules": [
+    {"methodology": "analytical", "risk_rating": "high", "minimum_seniority": "senior", "one_of_skills": ["data analytics", "SQL", "Python"]},
+    {"methodology": "analytical", "risk_rating": "medium", "minimum_seniority": "senior", "one_of_skills": ["data analytics", "SQL"]},
+    {"methodology": "re-performance", "risk_rating": "high", "minimum_seniority": "senior", "one_of_skills": ["IT audit", "CISA"]},
+    {"methodology": "re-performance", "risk_rating": "medium", "minimum_seniority": "senior"},
+    {"methodology": "inspection", "risk_rating": "high", "minimum_seniority": "senior"},
+    {"methodology": "inspection", "risk_rating": "medium", "minimum_seniority": "junior"},
+    {"methodology": "inquiry", "risk_rating": "high", "minimum_seniority": "senior"},
+    {"methodology": "inquiry", "risk_rating": "medium", "minimum_seniority": "junior"},
+    {"methodology": "observation", "risk_rating": "high", "minimum_seniority": "senior"},
+    {"methodology": "observation", "risk_rating": "medium", "minimum_seniority": "junior"}
+  ],
+  "minimum_utilisation_percent": 50
+}

@@ -1,0 +1,168 @@
+{
+  "rcm_version": "2.0.0",
+  "generated_at": "2025-12-31T00:00:00Z",
+  "risks": [
+    {
+      "risk_id": "RISK-0001",
+      "stage1": {
+        "process_id": "SYN-PROCESS-1",
+        "process_name": "Synthetic warehouse",
+        "objective_id": "SYN-OBJECTIVE-1",
+        "objective": "Maintain reliable warehouse records.",
+        "cause": "Warehouse process changes.",
+        "event": "A discrepancy or an unauthorized update.",
+        "impact": "Unreliable inventory records.",
+        "risk_statement": "Inventory discrepancies remain unresolved and inventory records become unreliable.",
+        "risk_category": "Operational",
+        "source_use_cases": [
+          "UC7 demo"
+        ],
+        "risk_sources": [
+          "Synthetic scenarios"
+        ],
+        "source_references": [
+          "SYN-WAREHOUSE#1"
+        ]
+      },
+      "stage2": {
+        "inherent_impact": 4,
+        "inherent_likelihood": 4,
+        "inherent_risk_score": 16,
+        "inherent_risk_rating": "High",
+        "preliminary_residual_risk": 4,
+        "preliminary_residual_rating": "Low",
+        "design_gap": false,
+        "design_gap_type": "None",
+        "design_gap_description": "",
+        "controls": [
+          {
+            "control_id": "CTRL-0001",
+            "description": "Inventory counts are compared to the warehouse register.",
+            "who": "Inventory Coordinator",
+            "control_owner": "Inventory Coordinator",
+            "what": "Monthly review",
+            "when": "Monthly",
+            "frequency": "Monthly",
+            "where": "Fictional warehouse",
+            "how": "Compare records and document the decision.",
+            "why": "Inventory discrepancies remain unresolved and inventory records become unreliable.",
+            "evidence": "Fictional monthly review log",
+            "evidence_type": "Documentation-Based",
+            "execution_type": "Manual",
+            "nature": "Detective",
+            "significance": "Key",
+            "control_design_effectiveness": "Moderate",
+            "it_dependent": false
+          },
+          {
+            "control_id": "CTRL-0002",
+            "description": "The inventory lead inspects discrepancy tickets.",
+            "who": "Inventory Lead",
+            "control_owner": "Inventory Lead",
+            "what": "Exception triage",
+            "when": "Weekly",
+            "frequency": "Weekly",
+            "where": "Fictional warehouse",
+            "how": "Compare records and document the decision.",
+            "why": "Inventory discrepancies remain unresolved and inventory records become unreliable.",
+            "evidence": "Fictional exception triage log",
+            "evidence_type": "Documentation-Based",
+            "execution_type": "Manual",
+            "nature": "Detective",
+            "significance": "Non-Key",
+            "control_design_effectiveness": "Moderate",
+            "it_dependent": false
+          }
+        ]
+      },
+      "stage3": {
+        "has_it_dependency": false,
+        "controls_it_assessment": [],
+        "final_residual_risk": 4,
+        "final_residual_rating": "Low",
+        "residual_risk_change": 0,
+        "new_risk_flag": false,
+        "new_risk_description": ""
+      }
+    },
+    {
+      "risk_id": "RISK-0002",
+      "stage1": {
+        "process_id": "SYN-PROCESS-1",
+        "process_name": "Synthetic warehouse",
+        "objective_id": "SYN-OBJECTIVE-2",
+        "objective": "Maintain reliable warehouse records.",
+        "cause": "Warehouse process changes.",
+        "event": "A discrepancy or an unauthorized update.",
+        "impact": "Unreliable inventory records.",
+        "risk_statement": "Unauthorized accounts can change warehouse records.",
+        "risk_category": "IT",
+        "source_use_cases": [
+          "UC7 demo"
+        ],
+        "risk_sources": [
+          "Synthetic scenarios"
+        ],
+        "source_references": [
+          "SYN-WAREHOUSE#2"
+        ]
+      },
+      "stage2": {
+        "inherent_impact": 3,
+        "inherent_likelihood": 3,
+        "inherent_risk_score": 9,
+        "inherent_risk_rating": "Medium",
+        "preliminary_residual_risk": 4,
+        "preliminary_residual_rating": "Low",
+        "design_gap": false,
+        "design_gap_type": "None",
+        "design_gap_description": "",
+        "controls": [
+          {
+            "control_id": "CTRL-0003",
+            "description": "The access administrator reviews new warehouse system access.",
+            "who": "Access Administrator",
+            "control_owner": "Access Administrator",
+            "what": "Access approval",
+            "when": "Per request",
+            "frequency": "Per request",
+            "where": "Fictional warehouse",
+            "how": "Compare records and document the decision.",
+            "why": "Unauthorized accounts can change warehouse records.",
+            "evidence": "Fictional access approval log",
+            "evidence_type": "Documentation-Based",
+            "execution_type": "IT-Dependent",
+            "nature": "Detective",
+            "significance": "Key",
+            "control_design_effectiveness": "Moderate",
+            "it_dependent": true
+          }
+        ]
+      },
+      "stage3": {
+        "has_it_dependency": true,
+        "controls_it_assessment": [
+          {
+            "control_id": "CTRL-0003",
+            "system_name": "Synthetic warehouse system",
+            "report_name": "Fictional access request list",
+            "itgc_dependency_type": [
+              "Access"
+            ],
+            "ipe_validation_level": "Moderate",
+            "control_reliability": "Partially Reliable",
+            "reliability_downgraded": false,
+            "downgrade_reason": "",
+            "additional_itgc_control_required": false,
+            "itgc_control_description": ""
+          }
+        ],
+        "final_residual_risk": 4,
+        "final_residual_rating": "Low",
+        "residual_risk_change": 0,
+        "new_risk_flag": false,
+        "new_risk_description": ""
+      }
+    }
+  ]
+}

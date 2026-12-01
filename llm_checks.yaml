@@ -3,18 +3,22 @@
 # A run is Input/rcm_output.json (the UC7 RCM) and Input/resource_directory.json in, and the work program out:
 # outputs/work_program.json, read by the judge (the .md and .xlsx render it but leave out the result fields),
 # and outputs/work_program_log.json, whose requests[].user_prompt holds the RCM entry, scope period and auditor pool sent per control.
-# UC8 forces no review or disclaimer text, so nothing is skipped: every free-text field under work_program[] is model-written.
-# Code writes only sufficiency_flags, resource_alert and (for steps with a skill_required) assigned_to.
+# UC8 writes the planning-draft marker, source-owned fields, batch status, sufficiency flags and resource allocation.
+# Read the generated planning text alongside the anchored RCM values and trace.
 # Each check runs after the [code] check its look_for names; if that check fails or cannot run, this check is not assessed.
 
 - id: CO-2.3
-  name: CAAT proposed where a full-population check fits
+  name: CAAT proposed where a grounded full-population check fits
   look_for: |
-    Every `work_program[].tests_of_effectiveness[]`: its `step`, `population`, `methodology`, `caat_tool` and
-    `caat_pseudocode`, next to the entry's `control_type` (the RCM control's `execution_type`) and `control`.
-    Runs after [code] CO-2.1, which confirms every control has at least one test of effectiveness. Whether the
-    two CAAT keys are present is read, not judged; the judge decides only whether a CAAT opportunity is plausible.
-  pass_when: Is caat_tool non-null on exactly those tests of automated or IT-dependent controls that a query or script could run over the full population, with caat_tool and caat_pseudocode both null on every other test?
+    Compare each test of effectiveness, including its population, sampling, tool, approach, evidence and
+    pass criteria, with the control occurrence in the RCM and the audit scope. CO-2.8 checks the pair of
+    CAAT fields before this review. A syntactically complete pair alone does not establish suitability.
+  pass_when: >-
+    Does each proposal ground a repeatable rule and plausible scoped data population in the RCM,
+    identify its proposed tool and business fields, treat unverified mappings and access as open,
+    and plan reconciliation and evidence-based exception confirmation? Are both CAAT fields null in
+    non-candidate or insufficient-context steps? This check reviews the proposal, while technical
+    suitability remains with the auditor and data specialist.
 
 - id: CO-2.5
   name: test of design fits its control
@@ -126,7 +130,7 @@
   name: not presented as audit-ready
   look_for: |
     Every model-written text field of the work program, and any line about approving, signing off, relying on or
-    executing it without review. UC8 writes no review or disclaimer text of its own, so there is nothing to skip.
+    executing it without review. Include the planning-draft markers and the auditor and CAE review notice.
     No [code] check covers this; it runs on its own.
   pass_when: Is the work program free of any statement that it is final, approved or audit-ready, or that it needs no review before fieldwork?
 

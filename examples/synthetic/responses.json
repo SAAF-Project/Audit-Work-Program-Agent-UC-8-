@@ -1,0 +1,131 @@
+{
+  "CTRL-0001": {
+    "control_id": "CTRL-0001",
+    "risk_id": "RISK-0001",
+    "risk": "Inventory discrepancies remain unresolved and inventory records become unreliable.",
+    "control": "Inventory counts are compared to the warehouse register.",
+    "control_objective": "Monthly review records demonstrate timely review of the risk in the fictional warehouse.",
+    "control_owner": "Inventory Coordinator",
+    "control_type": "Manual",
+    "control_frequency": "Monthly",
+    "significance": "High",
+    "test_of_design": {
+      "methodology": "Inspection",
+      "evidence": "Fictional monthly review log and review record",
+      "pass_criteria": "Review, disposition and reviewer are documented.",
+      "estimated_hours": 1,
+      "skill_required": "Inventory audit",
+      "assigned_to": null,
+      "step": "Inspect the documented design for monthly review."
+    },
+    "tests_of_effectiveness": [
+      {
+        "methodology": "Inspection",
+        "evidence": "Fictional monthly review log and review record",
+        "pass_criteria": "Review, disposition and reviewer are documented.",
+        "estimated_hours": 1,
+        "skill_required": "Inventory audit",
+        "assigned_to": null,
+        "step": "Inspect the completed evidence for monthly review.",
+        "population": "All monthly review records in the fictional warehouse register for Jan-Dec 2025",
+        "sampling_approach": {
+          "method": "full population",
+          "sample_size": null,
+          "rationale": "Inspect every monthly review record in that register."
+        },
+        "caat_tool": null,
+        "caat_pseudocode": null,
+        "observed_exceptions": [],
+        "conclusion": null
+      }
+    ],
+    "sufficiency_flags": [],
+    "overall_conclusion": null
+  },
+  "CTRL-0002": {
+    "control_id": "CTRL-0002",
+    "risk_id": "RISK-0001",
+    "risk": "Inventory discrepancies remain unresolved and inventory records become unreliable.",
+    "control": "The inventory lead inspects discrepancy tickets.",
+    "control_objective": "Exception triage records demonstrate timely review of the risk in the fictional warehouse.",
+    "control_owner": "Inventory Lead",
+    "control_type": "Manual",
+    "control_frequency": "Weekly",
+    "significance": "High",
+    "test_of_design": {
+      "methodology": "Inspection",
+      "evidence": "Fictional exception triage log and review record",
+      "pass_criteria": "Review, disposition and reviewer are documented.",
+      "estimated_hours": 1,
+      "skill_required": "Inventory audit",
+      "assigned_to": null,
+      "step": "Inspect the documented design for exception triage."
+    },
+    "tests_of_effectiveness": [
+      {
+        "methodology": "Inspection",
+        "evidence": "Fictional exception triage log and review record",
+        "pass_criteria": "Review, disposition and reviewer are documented.",
+        "estimated_hours": 1,
+        "skill_required": "Inventory audit",
+        "assigned_to": null,
+        "step": "Inspect the completed evidence for exception triage.",
+        "population": "All exception triage records in the fictional warehouse register for Jan-Dec 2025",
+        "sampling_approach": {
+          "method": "full population",
+          "sample_size": null,
+          "rationale": "Inspect every exception triage record in that register."
+        },
+        "caat_tool": null,
+        "caat_pseudocode": null,
+        "observed_exceptions": [],
+        "conclusion": null
+      }
+    ],
+    "sufficiency_flags": [],
+    "overall_conclusion": null
+  },
+  "CTRL-0003": {
+    "control_id": "CTRL-0003",
+    "risk_id": "RISK-0002",
+    "risk": "Unauthorized accounts can change warehouse records.",
+    "control": "The access administrator reviews new warehouse system access.",
+    "control_objective": "Access approval records demonstrate timely review of the risk in the fictional warehouse.",
+    "control_owner": "Access Administrator",
+    "control_type": "IT-Dependent",
+    "control_frequency": "Per request",
+    "significance": "Medium",
+    "test_of_design": {
+      "methodology": "Inspection",
+      "evidence": "Fictional access approval log and review record",
+      "pass_criteria": "Review, disposition and reviewer are documented.",
+      "estimated_hours": 1,
+      "skill_required": "IT audit",
+      "assigned_to": null,
+      "step": "Inspect the documented design for access approval."
+    },
+    "tests_of_effectiveness": [
+      {
+        "methodology": "Inspection",
+        "evidence": "Fictional access approval log and review record",
+        "pass_criteria": "Review, disposition and reviewer are documented.",
+        "estimated_hours": 1,
+        "skill_required": "IT audit",
+        "assigned_to": null,
+        "step": "Inspect the completed evidence for access approval.",
+        "population": "All access approval records in the fictional warehouse register for Jan-Dec 2025",
+        "sampling_approach": {
+          "method": "full population",
+          "sample_size": null,
+          "rationale": "Inspect every access approval record in that register."
+        },
+        "caat_tool": null,
+        "caat_pseudocode": null,
+        "observed_exceptions": [],
+        "conclusion": null
+      }
+    ],
+    "sufficiency_flags": [],
+    "overall_conclusion": null
+  }
+}
