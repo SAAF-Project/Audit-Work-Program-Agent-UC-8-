@@ -304,6 +304,33 @@ def test_native_wrong_risk_on_shared_control_is_incomplete_for_that_occurrence(t
     assert "repeated control" in report["work_program"][-1]["error"]
 
 
+def test_native_wrong_risk_on_unique_control_holds_only_that_control(tmp_path, monkeypatch):
+    rcm = make_rcm("C-1", "C-2", "C-3")
+    other_risk = make_rcm("C-4")["risks"][0]
+    other_risk["risk_id"] = "R-2"
+    rcm["risks"].append(other_risk)
+    run = NativeBatch(tmp_path, monkeypatch, rcm)
+    rows = [
+        provider_row("C-1", risk_id="R-2"),
+        provider_row("C-2", mutate=lambda answer: answer.pop("risk_id")),
+        provider_row("C-3", mutate=lambda answer: answer.update(risk_id=None)),
+        provider_row("C-4", risk_id="R-2"),
+    ]
+    with pytest.raises(SystemExit, match="Failed requests: C-1"):
+        run.run(rows)
+
+    report = run.report("incomplete")
+    assert report["failed_controls"] == report["failed_request_ids"] == ["C-1"]
+    failed, *accepted = report["work_program"]
+    assert failed == {
+        "control_id": "C-1", "risk_id": "R-1", "source": wpg.flatten_rcm(rcm)[0]["source"],
+        "error": "the model answered for risk 'R-2', but 'R-1' was requested",
+    }
+    assert [(row["control_id"], row["risk_id"]) for row in accepted if "error" not in row] == [
+        ("C-2", "R-1"), ("C-3", "R-1"), ("C-4", "R-2"),
+    ]
+
+
 def test_native_omitted_known_objective_is_incomplete(tmp_path, monkeypatch):
     run = NativeBatch(tmp_path, monkeypatch, make_rcm("C-1"))
     with pytest.raises(SystemExit, match="Failed requests: C-1"):

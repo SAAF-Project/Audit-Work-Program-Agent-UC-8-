@@ -1162,9 +1162,9 @@ def request_id(control: dict) -> str:
 def anchor_to_rcm(answer, control: dict) -> dict:
     """Check the model's answer for one control and take the fields the RCM owns from the RCM entry.
 
-    Raises ``ValueError`` when the answer cannot be used: it is not a JSON object, it is for another control than the
-    one requested, or it has no test of design or no test of effectiveness (CO-2.1). The caller turns that into an
-    error entry, so the run is marked incomplete (N-9) instead of reading as clean.
+    Raises ``ValueError`` when the answer is not a JSON object, refers to another control or risk, or has no test of
+    design or effectiveness (CO-2.1). A repeated control also requires the model to identify its risk. The caller
+    turns those failures into error entries and marks the run incomplete (N-9).
 
     Where the model wrote a different value for an RCM-owned field, the RCM value wins and the model's value is kept
     in ``rcm_overrides``: a model that changed an owner or a rating, for example after reading an instruction inside
@@ -1176,8 +1176,13 @@ def anchor_to_rcm(answer, control: dict) -> dict:
     returned_id = answer.get("control_id")
     if returned_id is not None and returned_id != control["control_id"]:
         raise ValueError(f"the model answered for control {returned_id!r}, but {control['control_id']!r} was requested")
-    if request_id(control) != control["control_id"] and answer.get("risk_id") != control["risk_id"]:
-        raise ValueError("the model answer does not identify the risk of this repeated control")
+    returned_risk_id = answer.get("risk_id")
+    expected_risk_id = control["risk_id"]
+    if returned_risk_id != expected_risk_id:
+        if request_id(control) != control["control_id"]:
+            raise ValueError("the model answer does not identify the risk of this repeated control")
+        if returned_risk_id is not None:
+            raise ValueError(f"the model answered for risk {returned_risk_id!r}, but {expected_risk_id!r} was requested")
     description = control.get("control")
     if isinstance(description, str) and description.strip() and not answer.get("control_objective"):
         raise ValueError("the control has RCM context but the model omitted its objective")
