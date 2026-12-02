@@ -5,23 +5,23 @@
 name: Work Program (UC8)
 repo: SAAF-Project/Audit-Work-Program-Agent-UC-8-
 island: planning            # GIAS Audit Planning Pipeline
-maturity: building          # no automated tests yet; "ready" once tests and CI exist
+maturity: building          # synthetic tests exist; maintainer and audit review are pending
+confirmed: false            # quarterly ownership and mandate confirmation are pending
 category: Compliance
 language: Python
 depends_on:
-  - SAAF-Project/RCM-Builder   # reads the risk-control matrix that UC7 produces
+  # UC7 writes RCM 2.0.0 JSON. UC8 reads the approved file with --rcm.
+  # Acceptance test: tests/rcm_handoff_check.py. See README for pinned revisions.
+  - SAAF-Project/RCM-Builder
 tags: [audit, work-program, gias, uc8, anthropic]
 open_slots: 0
 description: Turns a UC7 risk-control matrix into a GIAS 13.5/13.6 work program (test of design, tests of effectiveness, sufficiency flags and auditor assignments) as JSON, Markdown and Excel.
 
-# Proposed fields (not read by the map yet):
-# plan: inge-garretsen-audit-work-program-agent   # CHECK: the plan's slug in SAAF-Project
-# owners: [odevriend, TonyBarratt100]             # CHECK with Olaf, the listed maintainer
-
+# Plan: inge-garretsen-audit-work-program-agent (Inge Garretsen).
 # The mandate: what this agent may and may not do. Checked by the map, never published.
 mandate:
   purpose: Draft an engagement work program from an approved UC7 risk-control matrix and a resource directory, for an auditor to review; not an audit-ready plan.
-  allowed_tools: [read_rcm, read_resource_directory, claude_api, write_workprogram]
+  allowed_tools: [read_rcm, read_resource_directory, read_synthetic_demo, claude_api, write_workprogram]
   forbidden_actions:
     - action: change_own_config
       rationale: Changes to this mandate go through a pull request.
@@ -34,7 +34,8 @@ mandate:
     - action: present_as_audit_ready
       rationale: A generated work program is a planning draft; QA review by the CAE (UC9) is still required.
   trusted_inputs: [rcm_from_uc7, resource_directory]   # anything else is untrusted
-  human_approval_required_for: [using the work program for fieldwork (UC9 QA review by the CAE)]
+  human_approval_required_for:
+    - Approve the input matrix and provider data processing before a provider run.
+    - Review the planning draft and obtain CAE approval before using it for fieldwork.
   evidence_policy: cite_only_given_context             # every step traces to a control in the RCM
-  max_runtime_minutes: 120                             # CHECK: batch API calls can take a while
   sharing: standard_is_shared_mandate_is_private

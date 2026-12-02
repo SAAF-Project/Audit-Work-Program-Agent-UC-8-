@@ -1,0 +1,24 @@
+[
+  {
+    "name": "Synthetic Inventory Auditor",
+    "skills": [
+      "Inventory audit"
+    ],
+    "available_hours": 3,
+    "seniority": "senior"
+  },
+  {
+    "name": "Synthetic IT Auditor",
+    "skills": [
+      "IT audit"
+    ],
+    "available_hours": 8,
+    "seniority": "junior"
+  },
+  {
+    "name": "Synthetic Standby Auditor",
+    "skills": [],
+    "available_hours": 8,
+    "seniority": "specialist"
+  }
+]
