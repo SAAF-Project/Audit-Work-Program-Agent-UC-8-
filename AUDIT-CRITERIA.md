@@ -59,6 +59,7 @@ Every criterion has an ID and one tag. `[code]` means a program can decide it ex
 
 - [code] **CO-3.1** — Given a test step with no evidence source specified, the agent raises `EVIDENCE_MISSING` for that step.
 - [llm] **CO-3.2** — Given a population greater than 100 items tested with a sample size below 25 and no stated rationale, the agent raises `SAMPLE_TOO_SMALL`.
+  A blank or whitespace-only rationale is absent for the deterministic check. The check retains the review flag for a small unjustified sample when the input has no confirmed population count. Reviewers validate population size and the adequacy of the rationale. AI-assisted clarification for the SAAF symposium on 8 December 2026.
 - [llm] **CO-3.3** — Given a population definition with no tie-out to a system record or report, the agent raises `POPULATION_NOT_RECONCILED`.
 - [llm] **CO-3.4** — Given an evidence period narrower than the full `AUDIT_SCOPE_PERIOD`, the agent raises `PERIOD_INCOMPLETE`.
 - [llm] **CO-3.5** — Given a control whose `control_owner` is also the sole evidence provider with no independent corroboration, the agent raises `INDEPENDENCE_GAP`.
