@@ -41,6 +41,7 @@ def population_counts(document, rcm_sha256, scope_period, control_pointers):
 
 def needs_small_sample_review(steps, rcm_pointer, counts):
     """Preserve the conservative flag when no exact population is evidenced."""
+    flag_needed = False
     for step in steps:
         sampling = step.get("sampling_approach", {})
         if not isinstance(sampling, dict):
@@ -52,10 +53,12 @@ def needs_small_sample_review(steps, rcm_pointer, counts):
         # JSON Schema integers include integral values written as 24.0.
         if type(sample_size) is not int and not (type(sample_size) is float and sample_size.is_integer()):
             raise ValueError("Invalid sample size in population review.")
+        if sample_size < 1:
+            raise ValueError("Sample size must be at least one in population review.")
         if sample_size >= 25 or _text(rationale):
             continue
         description = step.get("population")
         count = counts.get((rcm_pointer, description.strip())) if _text(description) else None
         if count is None or count > 100:
-            return True
-    return False
+            flag_needed = True
+    return flag_needed

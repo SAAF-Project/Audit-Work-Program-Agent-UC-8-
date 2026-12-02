@@ -6,7 +6,7 @@ import json
 import pytest
 
 import contracts
-from population_evidence import SAMPLE_TOO_SMALL
+from population_evidence import SAMPLE_TOO_SMALL, needs_small_sample_review
 from test_native_batch import NativeBatch, provider_row
 import work_program_generator as wpg
 
@@ -104,3 +104,9 @@ def test_file_digest_and_evidence_cannot_bind_another_rcm_object(tmp_path, monke
             rcm, roster, input_provenance=provenance,
             population_evidence_bytes=evidence.read_bytes(), population_rcm_bytes=run.rcm.read_bytes(),
         )
+
+
+def test_population_reader_refuses_invalid_size_after_an_earlier_flag():
+    steps = [{"sampling_approach": {"sample_size": size}} for size in (24, 0)]
+    with pytest.raises(ValueError, match="Sample size must be at least one"):
+        needs_small_sample_review(steps, "/risks/0/stage2/controls/0", {})
