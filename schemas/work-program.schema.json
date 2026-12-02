@@ -55,6 +55,9 @@
         "assignment_policy_sha256": {
           "$ref": "#/definitions/sha256"
         },
+        "population_evidence_sha256": {
+          "$ref": "#/definitions/sha256"
+        },
         "digest_basis": {
           "enum": [
             "file_bytes",
@@ -696,6 +699,9 @@
               "$ref": "#/definitions/sha256"
             },
             "assignment_policy_sha256": {
+              "$ref": "#/definitions/sha256"
+            },
+            "population_evidence_sha256": {
               "$ref": "#/definitions/sha256"
             },
             "digest_basis": {

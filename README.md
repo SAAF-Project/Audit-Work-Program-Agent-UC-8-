@@ -173,6 +173,34 @@ Python callers pass the original bytes as `assignment_policy_bytes` to
 `generate_work_program`, which derives the digest from the same bytes.
 
 Thank you to Floris Stokkers for specifying the deterministic matching matrix.
+
+### Optional evidence for sampling
+
+Use `--population-evidence JSON` to supply record identifiers from a
+reconciled, in-scope export. A version 1 file has four fields:
+
+| Field | Value |
+|---|---|
+| `version` | `1`. |
+| `rcm_sha256` | SHA-256 of the exact selected RCM JSON. For an Office RCM this option requires `--rcm-context`, whose authoritative JSON supplies the digest. |
+| `scope_period` | The exact run period, for example `Jan-Dec 2025`. |
+| `populations` | One or more objects with `rcm_pointer`, `population`, `source_ref` and `record_ids`. |
+
+Each row names one original RCM control occurrence, the population as defined
+in the test of effectiveness, an export reference and the complete list of
+unique opaque identifiers. The population wording must match the test
+after trimming outer whitespace. Supply evidence only after checking its
+source, period and completeness. The software counts the supplied records.
+Operational ownership of the source and adequacy of the sampling method
+remain part of review.
+
+A nonblank rationale, the scope-specific 100/101 boundary and unknown
+populations are handled by the existing CO-3.2 check. An unmatched population
+retains the review flag for a small unjustified sample. Invalid evidence is
+refused before the provider call. The JSON, log and batch checkpoint bind the
+original bytes as `population_evidence_sha256`. Markdown, Excel and Word show
+the digest. The file, record identifiers and source reference stay local.
+Use the same file when resuming a provider run.
 This follow-up was prepared with AI assistance for the SAAF symposium on
 8 December 2026, without prior individual coordination.
 

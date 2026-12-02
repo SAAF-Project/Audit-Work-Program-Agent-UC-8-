@@ -37,6 +37,7 @@ from assignment_policy import (
     parse_policy, validate_roster,
 )
 from batch_state import BatchCheckpoint, valid_batch_id
+from population_evidence import SAMPLE_TOO_SMALL, needs_small_sample_review, population_counts
 from provider_batches import AnthropicBatches, BatchProtocolError
 from publication import Publication, artifact_paths
 
@@ -450,8 +451,8 @@ SUFFICIENCY_FLAGS = {
     "EVIDENCE_MISSING": (
         "No evidence source specified for a test step"
     ),
-    "SAMPLE_TOO_SMALL": (
-        "Sample size below 25 for population > 100 without justification"
+    SAMPLE_TOO_SMALL: (
+        "Sample size below 25 without justification for a population over 100 or of unknown size"
     ),
     "POPULATION_NOT_RECONCILED": (
         "Population has no tie-out to a system record or report"
@@ -523,7 +524,7 @@ def period_not_covered(population, scope_period: str) -> bool:
     return False
 
 
-def sufficiency_check(entry: dict, significance: str, scope_period: str | None = None) -> dict:
+def sufficiency_check(entry: dict, significance: str, scope_period: str | None = None, *, populations=None) -> dict:
     flags = []
     toe_steps = entry.get("tests_of_effectiveness", [])
 
@@ -537,19 +538,10 @@ def sufficiency_check(entry: dict, significance: str, scope_period: str | None =
     if any(not (step.get("evidence") or "").strip() for step in evidence_steps):
         flags.append("EVIDENCE_MISSING")
 
-    # SAMPLE_TOO_SMALL: any step has sample < 25 with no rationale
-    for step in toe_steps:
-        sampling = step.get("sampling_approach", {})
-        sample_size = sampling.get("sample_size")
-        rationale = sampling.get("rationale", "")
-        if (
-            sample_size is not None
-            and isinstance(sample_size, int)
-            and sample_size < 25
-            and not (isinstance(rationale, str) and rationale.strip())
-        ):
-            flags.append("SAMPLE_TOO_SMALL")
-            break
+    source = entry.get("source")
+    pointer = source.get("rcm_pointer") if isinstance(source, dict) else None
+    if needs_small_sample_review(toe_steps, pointer, populations or {}):
+        flags.append(SAMPLE_TOO_SMALL)
 
     # POPULATION_NOT_RECONCILED: no step references a traceable source
     reconciled_keywords = [
@@ -680,6 +672,8 @@ def to_markdown(work_program: list[dict], resource_alert: dict, run: dict | None
             lines.append(f"RCM context SHA-256: `{context_digest}`  ")
         if policy_digest := provenance.get("assignment_policy_sha256"):
             lines.append(f"Assignment policy SHA-256: `{policy_digest}`  ")
+        if population_digest := provenance.get("population_evidence_sha256"):
+            lines.append(f"Population evidence SHA-256: `{population_digest}`  ")
         lines += [
             f"Resource directory SHA-256: `{provenance['resources_sha256']}`  ",
             f"Digest basis: `{provenance['digest_basis']}`",
@@ -1042,6 +1036,8 @@ def to_excel(
         status_rows.append(("RCM context SHA-256", context_digest))
     if policy_digest := provenance.get("assignment_policy_sha256"):
         status_rows.append(("Assignment policy SHA-256", policy_digest))
+    if population_digest := provenance.get("population_evidence_sha256"):
+        status_rows.append(("Population evidence SHA-256", population_digest))
     if review_layout:
         alerts = _add_quality_alerts(wb, work_program, resource_alert, issues)
         planned = [entry for entry in work_program if "error" not in entry]
@@ -1267,7 +1263,8 @@ def _parse_assignment_policy(policy_bytes: bytes, auditors: list[dict]) -> Assig
 def generate_work_program(
     rcm_data: dict, auditors: list[dict], *, mode: str = "provider", input_provenance: dict | None = None,
     checkpoint: BatchCheckpoint | None = None, office_locations: dict[tuple[str, str], str] | None = None,
-    assignment_policy_bytes: bytes | None = None,
+    assignment_policy_bytes: bytes | None = None, population_evidence_bytes: bytes | None = None,
+    population_rcm_bytes: bytes | None = None,
 ) -> dict:
     """Generate a planning draft, deriving a supplied policy's rules and digest from its original bytes."""
     contracts.validate_inputs(rcm_data, auditors)
@@ -1287,6 +1284,29 @@ def generate_work_program(
     scope = "Jan-Dec 2025" if mode == "demo" else AUDIT_SCOPE_PERIOD
     if not scope.strip():
         raise ValueError("AUDIT_SCOPE_PERIOD must contain a scope period")
+    populations = {}
+    if population_evidence_bytes is not None:
+        if type(population_evidence_bytes) is not bytes:
+            raise ValueError("Population evidence requires the original JSON bytes.")
+        rcm_digest = provenance.get("rcm_context_sha256", provenance["rcm_sha256"])
+        if provenance["digest_basis"] == "file_bytes":
+            if (
+                type(population_rcm_bytes) is not bytes
+                or hashlib.sha256(population_rcm_bytes).hexdigest() != rcm_digest
+                or contracts.strict_json(population_rcm_bytes.decode("utf-8")) != rcm_data
+            ):
+                raise ValueError("Population evidence requires the exact authoritative RCM JSON bytes.")
+        elif contracts.canonical_fingerprints(rcm_data, auditors)["rcm_sha256"] != rcm_digest:
+            raise ValueError("Population evidence requires a digest of the actual canonical RCM.")
+        document = contracts.strict_json(population_evidence_bytes.decode("utf-8"))
+        pointers = {control["source"]["rcm_pointer"] for control in controls}
+        populations = population_counts(document, rcm_digest, scope, pointers)
+        digest = hashlib.sha256(population_evidence_bytes).hexdigest()
+        if provenance.get("population_evidence_sha256", digest) != digest:
+            raise ValueError("Population evidence SHA-256 disagrees with the supplied JSON bytes.")
+        provenance = dict(provenance, population_evidence_sha256=digest)
+    elif "population_evidence_sha256" in provenance:
+        raise ValueError("Population evidence SHA-256 requires the original evidence JSON bytes.")
     if mode == "demo":
         batch_results, run_log = call_demo_batch(controls, auditors)
     elif checkpoint is None:
@@ -1309,7 +1329,7 @@ def generate_work_program(
                 raise ValueError(str(result))
             entry = validated_entry(result, control)
             qa_significance = "Key" if control["control_significance"] == "Key" else control["significance"]
-            sufficiency_check(entry, qa_significance, scope)
+            sufficiency_check(entry, qa_significance, scope, populations=populations)
         except ValueError as exc:
             entry = {
                 "control_id": control_id, "risk_id": control["risk_id"], "source": control["source"],
@@ -1408,6 +1428,8 @@ def main() -> None:
     parser.add_argument("--resources", help="Auditor resource directory JSON or .xlsx (default: Input/resource_directory.json)")
     parser.add_argument("--assignment-policy", type=Path, metavar="JSON",
                         help="Apply an explicit methodology, seniority and skill policy to auditor assignments")
+    parser.add_argument("--population-evidence", type=Path, metavar="JSON",
+                        help="Use exact scoped record identifiers to document test population sizes")
     parser.add_argument("--output", default="outputs/work_program.json", help="Output path for the work program JSON")
     parser.add_argument("--demo", action="store_true", help="Use the bundled synthetic inputs and answers without an API")
     parser.add_argument("--resume", action="store_true", help="Retrieve the known provider batch for this output and inputs")
@@ -1421,7 +1443,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.verify_publication or args.export_word is not None:
         if (args.demo or args.resume or args.rcm or args.rcm_context is not None or args.resources
-                or args.xlsx_layout or args.assignment_policy is not None):
+                or args.xlsx_layout or args.assignment_policy is not None or args.population_evidence is not None):
             parser.error("--verify-publication and --export-word can only be combined with --output")
         try:
             publication = Publication(artifact_paths(Path(args.output)))
@@ -1452,6 +1474,8 @@ def main() -> None:
     office_rcm = rcm_path.suffix.casefold() in {".xlsx", ".docx"}
     if args.rcm_context is not None and not office_rcm:
         parser.error("--rcm-context requires --rcm with an .xlsx or .docx file in a provider run")
+    if args.population_evidence is not None and office_rcm and args.rcm_context is None:
+        parser.error("--population-evidence with an Office RCM requires --rcm-context")
     try:
         office_locations = None
         if office_rcm:
@@ -1485,6 +1509,10 @@ def main() -> None:
             policy_bytes = args.assignment_policy.read_bytes()
             _parse_assignment_policy(policy_bytes, auditors)
             protected += (args.assignment_policy,)
+        population_bytes = None
+        if args.population_evidence is not None:
+            population_bytes = args.population_evidence.read_bytes()
+            protected += (args.population_evidence,)
         paths = output_paths(Path(args.output), protected)
         journal = checkpoint_directory(paths["json"], protected)
         if args.demo and journal.exists():
@@ -1514,6 +1542,8 @@ def main() -> None:
                 checkpoint=checkpoint,
                 office_locations=office_locations,
                 assignment_policy_bytes=policy_bytes,
+                population_evidence_bytes=population_bytes,
+                population_rcm_bytes=(context_bytes if office_rcm else rcm_bytes) if population_bytes is not None else None,
             )
             if args.xlsx_layout:
                 generation = write_outputs(result, paths, xlsx_layout=args.xlsx_layout)
