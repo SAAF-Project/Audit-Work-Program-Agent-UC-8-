@@ -546,7 +546,7 @@ def sufficiency_check(entry: dict, significance: str, scope_period: str | None =
             sample_size is not None
             and isinstance(sample_size, int)
             and sample_size < 25
-            and not rationale
+            and not (isinstance(rationale, str) and rationale.strip())
         ):
             flags.append("SAMPLE_TOO_SMALL")
             break

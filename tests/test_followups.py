@@ -197,7 +197,11 @@ def test_a_test_of_every_item_without_a_sample_size_does_not_raise_sample_too_sm
     assert "SAMPLE_TOO_SMALL" not in flags
 
 
-def test_a_small_unjustified_sample_still_raises_sample_too_small():
-    step = toe(sampling_approach={"method": "random", "sample_size": 10, "rationale": ""})
+@pytest.mark.parametrize(
+    ("rationale", "flagged"),
+    [("", True), (" \t\n", True), (" Reconciled population and approved scope. ", False)],
+)
+def test_small_sample_requires_a_nonblank_rationale(rationale, flagged):
+    step = toe(sampling_approach={"method": "random", "sample_size": 10, "rationale": rationale})
     flags = wpg.sufficiency_check({"tests_of_effectiveness": [step]}, "Medium")["sufficiency_flags"]
-    assert "SAMPLE_TOO_SMALL" in flags
+    assert ("SAMPLE_TOO_SMALL" in flags) is flagged
