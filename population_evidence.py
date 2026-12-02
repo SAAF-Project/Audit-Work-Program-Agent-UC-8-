@@ -47,7 +47,12 @@ def needs_small_sample_review(steps, rcm_pointer, counts):
             raise ValueError("Invalid sampling approach in population review.")
         sample_size = sampling.get("sample_size")
         rationale = sampling.get("rationale")
-        if type(sample_size) is not int or sample_size >= 25 or _text(rationale):
+        if sample_size is None:
+            continue
+        # JSON Schema integers include integral values written as 24.0.
+        if type(sample_size) is not int and not (type(sample_size) is float and sample_size.is_integer()):
+            raise ValueError("Invalid sample size in population review.")
+        if sample_size >= 25 or _text(rationale):
             continue
         description = step.get("population")
         count = counts.get((rcm_pointer, description.strip())) if _text(description) else None

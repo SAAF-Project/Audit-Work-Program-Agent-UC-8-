@@ -48,7 +48,8 @@ def test_native_population_threshold_and_unknown_scope(tmp_path, monkeypatch, si
     def small_sample(answer):
         answer["tests_of_effectiveness"][0].update(
             population=description,
-            sampling_approach={"method": "random", "sample_size": 24, "rationale": rationale},
+            sampling_approach={"method": "random", "sample_size": 24.0 if size == 101 else 24,
+                               "rationale": rationale},
         )
 
     source = source_file(run, size) if size is not None else None
