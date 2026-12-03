@@ -35,6 +35,40 @@ def snapshot(output):
     return status, generation, pinned
 
 
+def test_demo_preserves_provider_publication_created_before_run_lock(tmp_path, monkeypatch):
+    output = tmp_path / "report.json"
+    lock = tmp_path / ".uc8-run.lock"
+    publication = Publication(artifact_paths(output))
+    published = {}
+    mkdir = Path.mkdir
+
+    def finish_provider_before_demo_lock(directory, *args, **kwargs):
+        if directory == lock and not published:
+            with monkeypatch.context() as provider:
+                provider.setattr(Path, "mkdir", mkdir)
+                provider.setattr(wpg, "load_dotenv", lambda: None)
+                provider.setattr(wpg, "AUDIT_SCOPE_PERIOD", wpg.AUDIT_SCOPE_PERIOD)
+                run = NativeBatch(tmp_path, provider)
+                run.run([provider_row("C-1"), provider_row("C-2")])
+                prior = publication.verified_snapshot()
+                assert prior.report["mode"] == "provider"
+                published["generation"] = prior.report["publication_generation"]
+                published["paths"] = {kind: path.read_bytes() for kind, path in prior.paths.items()}
+                published["checkpoint"] = (run.checkpoint / "state.json").read_bytes()
+        return mkdir(directory, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", finish_provider_before_demo_lock)
+    monkeypatch.setattr(sys, "argv", ["uc8", "--demo", "--output", str(output)])
+    with pytest.raises(SystemExit, match="this stem has a provider checkpoint"):
+        wpg.main()
+
+    current = publication.verified_snapshot()
+    assert current.report["publication_generation"] == published["generation"]
+    assert {kind: path.read_bytes() for kind, path in current.paths.items()} == published["paths"]
+    assert (tmp_path / ".report.uc8-batch" / "state.json").read_bytes() == published["checkpoint"]
+    assert not lock.exists()
+
+
 CRASH_RESUME = """
 import os
 from pathlib import Path

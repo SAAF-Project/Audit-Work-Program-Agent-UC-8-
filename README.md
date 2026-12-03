@@ -38,6 +38,8 @@ For an unfinished known batch, rerun the same command with `--resume`, the same 
 
 Use a dedicated output directory per active run. After an interruption, confirm the process has stopped before clearing its local run lock. Keep the hidden `.<output-stem>.uc8-batch/` checkpoint with the private run records. It includes prior generation statuses and verified response text. The first verified receipt and any distinct later receipt for the same request are kept separately. A contradiction remains incomplete on every retrieval. Preserve the checkpoint and bring both receipts to the provider and reviewer for reconciliation before making a new run decision. Older candidate checkpoint formats are preserved and refused for automatic resume because they lack the current receipt guarantees.
 
+A demo checks for a provider checkpoint under the run lock. Use a distinct output stem for a demo when the requested stem already belongs to a provider run.
+
 ## Input contracts
 
 - [UC7 RCM 2.0.0](schemas/uc7-rcm-input.schema.json) is the consumer contract for the hierarchical `risks[].stage1`, `stage2.controls[]` and `stage3` format. UC8 accepts the additional fields of the [archived UC7 producer schema](Input/rcm-schema.json). It validates its own consumed fields and cross-references before submitting a batch. Empty control hierarchies, duplicate risk IDs, repeated control IDs within the same risk, orphaned or duplicate IT assessments, and ambiguous JSON are input errors. A control ID may occur under different risks. Optional source fields such as an unknown control owner go to the draft as `null`.

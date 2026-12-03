@@ -1514,10 +1514,7 @@ def main() -> None:
             population_bytes = args.population_evidence.read_bytes()
             protected += (args.population_evidence,)
         paths = output_paths(Path(args.output), protected)
-        journal = checkpoint_directory(paths["json"], protected)
-        if args.demo and journal.exists():
-            raise ValueError("Choose a different output for the demo; this stem has a provider checkpoint.")
-        checkpoint = None if args.demo else BatchCheckpoint(journal, resume=args.resume)
+        checkpoint_directory(paths["json"], protected)
         if not args.demo:
             load_dotenv()
             global AUDIT_SCOPE_PERIOD
@@ -1532,7 +1529,10 @@ def main() -> None:
             raise ValueError(f"An existing run lock blocks this output directory: {lock}") from exc
         try:
             paths = output_paths(paths["json"], protected)
-            checkpoint_directory(paths["json"], protected)
+            journal = checkpoint_directory(paths["json"], protected)
+            if args.demo and journal.exists():
+                raise ValueError("Choose a different output for the demo; this stem has a provider checkpoint.")
+            checkpoint = None if args.demo else BatchCheckpoint(journal, resume=args.resume)
             result = generate_work_program(
                 rcm_data, auditors,
                 mode="demo" if args.demo else "provider",
