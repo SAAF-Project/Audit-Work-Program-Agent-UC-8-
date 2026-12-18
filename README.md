@@ -380,6 +380,6 @@ Sufficiency checks that read free text are heuristic. They cannot establish evid
 
 ## License, contact and plan
 
-The repository license and quarterly review ownership are pending confirmation. The audit criteria identify Olaf de Vriend as maintainer. Use the repository issue tracker for general project questions and the shared policy above for vulnerability reports.
+The [MIT licence](LICENSE) covers Mathijs Schouten’s own contributions. Other authors retain their rights. Quarterly review ownership is pending confirmation. The audit criteria identify Olaf de Vriend as maintainer. Use the repository issue tracker for general project questions and the shared policy above for vulnerability reports.
 
 Original plan by Inge Garretsen, [inge-garretsen-audit-work-program-agent](PLAN%20inge-garretsen-audit-work-program-agent.md). The [SAAF plan index contains the source plan](https://github.com/SAAF-Project/SAAF-Project/blob/main/plans/hackathon-2/inge-garretsen-audit-work-program-agent.md).
